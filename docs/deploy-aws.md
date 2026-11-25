@@ -181,9 +181,28 @@ node -v                          # v22.x
 
 ```bash
 sudo apt install -y mysql-server
-sudo mysql_secure_installation   # password de root, quitar usuarios anónimos y la base test
+sudo mysql_secure_installation
 mysql --version                  # 8.0.x
 ```
+
+Qué contestar en `mysql_secure_installation`, que no es obvio:
+
+| Pregunta | Respuesta | Por qué |
+|---|---|---|
+| *Setup VALIDATE PASSWORD component?* | `y` → política **`1` (MEDIUM)** | Obliga a ≥8 caracteres con número, mayúscula, minúscula y símbolo. Ojo: ese prompt espera **`0`, `1` o `2`**, no una contraseña. |
+| *Remove anonymous users?* | `y` | |
+| *Disallow root login remotely?* | `y` | |
+| *Remove test database?* | `y` | |
+| *Reload privilege tables?* | `y` | |
+
+⚠️ **No pide contraseña de root y está bien**: en Ubuntu el root de MySQL usa `auth_socket`, o
+sea que te autentica ser root en la máquina. Se entra con **`sudo mysql`**, sin contraseña, y
+no hay ninguna credencial de root que guardar. El script lo dice al pasar
+(*"Skipping password set for root as authentication with auth_socket is used by default"*).
+
+⚠️ Con VALIDATE PASSWORD en MEDIUM, un `CREATE USER` con contraseña floja falla con
+`ERROR 1819 (HY000): Your password does not satisfy the current policy requirements`. Para
+aflojarla: `SET GLOBAL validate_password.policy = LOW;`
 
 ⚠️ **El usuario va creado para `127.0.0.1` y para `localhost`.** Para MySQL son hosts
 DISTINTOS: `localhost` matchea el socket unix y el driver de Node **siempre conecta por TCP
@@ -207,6 +226,15 @@ SELECT user, host FROM mysql.user WHERE user = 'sistema';
 
 Nunca `'sistema'@'%'`: abriría el usuario a cualquier origen. El 3306 igual no está expuesto,
 pero el grant es la última línea de defensa.
+
+```bash
+# Control: tiene que conectar por TCP, que es como lo hace el backend.
+mysql -u sistema -p -h 127.0.0.1 sistema_interno -e "SELECT 1;"
+```
+
+> Esta contraseña se usa en DOS lugares: `DB_PASS` del `.env` (paso 6) y el `~/.my.cnf` del
+> backup (paso 11.3). Al elegirla evitá `$`, `#`, comillas y `\`: el `#` abre un comentario
+> en el `.env` y el `$` puede interpolarse en los scripts.
 
 ## 6. Backend
 
