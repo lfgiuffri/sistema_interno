@@ -239,18 +239,35 @@ mysql -u sistema -p -h 127.0.0.1 sistema_interno -e "SELECT 1;"
 ## 6. Backend
 
 ```bash
-sudo mkdir -p /opt/sistema-interno && sudo chown ubuntu:ubuntu /opt/sistema-interno
-git clone <URL del repo> /opt/sistema-interno
-cd /opt/sistema-interno/backend
+git clone <URL del repo> ~/sistema-interno
+cd ~/sistema-interno/backend
 npm ci                           # incluye devDependencies: Babel compila el build
 ```
 
-> 📁 **`/opt/sistema-interno` aparece en CUATRO lugares.** Si instalás en otra ruta hay que
-> cambiarla en el `root` de nginx, el `WorkingDirectory`/`ExecStart` del servicio systemd,
-> `backup.sh` y `deploy.sh`, o el deploy queda a medias.
-> Para verificar: `grep -rn "/opt/sistema-interno" /etc/nginx/sites-available/ /etc/systemd/system/sistema-interno.service`
+Todo vive en el home del usuario `ubuntu` (`/home/ubuntu/sistema-interno`), que es el mismo
+usuario que corre el servicio: no hace falta `sudo` para clonar, ni `chown` después, ni andar
+peleando permisos en cada deploy.
 
-**`/opt/sistema-interno/backend/.env`**:
+> ⚠️ **Eso tiene UNA contrapartida y hay que resolverla ahora, no cuando nginx tire 403.**
+> En Ubuntu el home se crea con permisos `750`: el dueño entra, el resto **no**. Pero nginx
+> corre como `www-data` y necesita atravesar `/home/ubuntu` para llegar al `dist/`. Sin eso,
+> toda la app da **403** y el `error.log` dice `Permission denied`.
+>
+> ```bash
+> ls -ld /home/ubuntu          # si dice drwxr-x--- hay que abrirlo
+> sudo chmod o+x /home/ubuntu  # solo ATRAVESAR, no listar: www-data no puede hacer ls acá
+> ```
+>
+> El bit `x` sin `r` deja pasar por el directorio pero no leer su contenido, así que no se
+> expone el home: lo que se sirve es lo que nginx tiene configurado explícitamente, y nada más.
+> El paso 8.3 completa los permisos del `dist/`.
+
+> 📁 **La ruta aparece en CUATRO lugares.** Si instalás en otra, cambiala en el `root` de
+> nginx, el `WorkingDirectory`/`ExecStart` del servicio systemd, `backup.sh` y `deploy.sh`, o
+> el deploy queda a medias. Para verificar:
+> `grep -rn "sistema-interno" /etc/nginx/sites-available/ /etc/systemd/system/sistema-interno.service`
+
+**`/home/ubuntu/sistema-interno/backend/.env`**:
 
 ```env
 NODE_ENV=production
@@ -331,11 +348,14 @@ Wants=mysql.service
 [Service]
 Type=simple
 User=ubuntu
-WorkingDirectory=/opt/sistema-interno/backend
+WorkingDirectory=/home/ubuntu/sistema-interno/backend
 ExecStart=/usr/bin/env node --import ./instrument.mjs build/index.js
 Restart=always
 RestartSec=5
 # El .env lo lee la app desde el WorkingDirectory (dotenv).
+# ⚠️ NO agregar ProtectHome=true acá: la app vive en /home/ubuntu y el servicio
+# dejaría de ver su propio código. (El agente de mantenimiento SÍ lo lleva, pero
+# porque corre desde /usr/local/bin — son dos casos distintos.)
 
 [Install]
 WantedBy=multi-user.target
@@ -351,7 +371,7 @@ sudo systemctl enable sistema-interno     # sin --now: arranca después de resta
 Las variables `VITE_*` se hornean en **build time**, así que un cambio exige recompilar.
 
 ```bash
-cd /opt/sistema-interno/frontend
+cd /home/ubuntu/sistema-interno/frontend
 npm ci
 VITE_API_URL=https://sys.positivemedia.com.ar/api \
 VITE_SOCKET_URL=https://sys.positivemedia.com.ar \
@@ -367,7 +387,7 @@ NODE_OPTIONS=--max-old-space-size=1536 npm run build
 
 # B) Compilar en tu máquina y subir solo el resultado (más rápido y no toca el server)
 #    — desde tu PC, en frontend/:
-rsync -avz --delete dist/ ubuntu@<IP estática>:/opt/sistema-interno/frontend/dist/
+rsync -avz --delete dist/ ubuntu@<IP estática>:/home/ubuntu/sistema-interno/frontend/dist/
 ```
 
 ## 8. nginx + certbot
@@ -382,7 +402,7 @@ server {
     server_name sys.positivemedia.com.ar;
 
     # ── Frontend: SPA estática + PWA ──
-    root /opt/sistema-interno/frontend/dist;
+    root /home/ubuntu/sistema-interno/frontend/dist;
     index index.html;
 
     gzip on;
@@ -446,7 +466,7 @@ server {
     listen 80;
     server_name clientes.positivemedia.com.ar;
 
-    root /opt/sistema-interno/frontend/dist;
+    root /home/ubuntu/sistema-interno/frontend/dist;
     index index.html;
 
     # Los 302 salen RELATIVOS (Location: /portal). Sin esto nginx arma la URL con el
@@ -511,12 +531,16 @@ sudo systemctl status certbot.timer     # la renovación automática queda activ
 Los vhosts se escriben primero en **HTTP plano** a propósito: poner a mano las líneas
 `ssl_certificate` apuntando a un certificado que todavía no existe hace que nginx no levante.
 
-Si el repo quedó con permisos restrictivos, dale lectura a `www-data`:
+nginx corre como `www-data` y necesita **`x` en todo el camino** hasta el `dist/` y **`r`**
+en los archivos:
 
 ```bash
-sudo chmod o+X /opt /opt/sistema-interno /opt/sistema-interno/frontend
-sudo chmod -R o+rX /opt/sistema-interno/frontend/dist
+sudo chmod o+x /home/ubuntu                      # el del paso 6, por si quedó pendiente
+sudo chmod o+X /home/ubuntu/sistema-interno /home/ubuntu/sistema-interno/frontend
+sudo chmod -R o+rX /home/ubuntu/sistema-interno/frontend/dist
 ```
+
+(`o+X` en mayúscula agrega el `x` solo a los directorios, no a los archivos sueltos.)
 
 ## 9. Restaurar los datos
 
@@ -535,10 +559,10 @@ En el servidor:
 # Base (la del paso 5, vacía). NO correr initDb: el dump trae schema y datos.
 zcat /tmp/db.sql.gz | mysql -u sistema -p sistema_interno
 
-# Adjuntos
-tar xzf /tmp/storage.tar.gz -C /opt/sistema-interno/backend
-chown -R ubuntu:ubuntu /opt/sistema-interno/backend/storage \
-                       /opt/sistema-interno/backend/public/storage
+# Adjuntos (sin sudo: extrae el mismo usuario que corre el servicio, así que
+# los archivos quedan con el dueño correcto solos)
+tar xzf /tmp/storage.tar.gz -C /home/ubuntu/sistema-interno/backend
+ls -l /home/ubuntu/sistema-interno/backend/storage/documentacion | head -3
 
 # Arrancar: AUTO_MIGRATE completa al boot las migraciones que al dump le falten
 sudo systemctl start sistema-interno
@@ -668,7 +692,7 @@ servidor no puede leer los backups.
 
 ### 11.3 `backup.sh`
 
-**`/opt/sistema-interno/backup.sh`**:
+**`/home/ubuntu/sistema-interno/backup.sh`**:
 
 ```bash
 #!/bin/bash
@@ -677,7 +701,7 @@ servidor no puede leer los backups.
 # en esta instancia no cuenta como backup hecho — es exactamente lo que pasó el 25/11/2026.
 set -euo pipefail
 
-DIR=/opt/backups/sistema-interno
+DIR=/home/ubuntu/backups/sistema-interno
 BUCKET=s3://positivemedia-sistema-interno-backups
 FECHA=$(date +%F)
 mkdir -p "$DIR"
@@ -685,8 +709,8 @@ mkdir -p "$DIR"
 # Credenciales en ~/.my.cnf del usuario del cron ([mysqldump] user/password), no en el comando.
 mysqldump --single-transaction --routines --triggers \
           --default-character-set=utf8mb4 sistema_interno | gzip > "$DIR/db-$FECHA.sql.gz"
-tar czf "$DIR/storage-$FECHA.tar.gz" -C /opt/sistema-interno/backend storage public/storage
-cp /opt/sistema-interno/backend/.env "$DIR/env-$FECHA.txt"
+tar czf "$DIR/storage-$FECHA.tar.gz" -C /home/ubuntu/sistema-interno/backend storage public/storage
+cp /home/ubuntu/sistema-interno/backend/.env "$DIR/env-$FECHA.txt"
 chmod 600 "$DIR/env-$FECHA.txt"          # lleva secretos
 
 # Verificación mínima: un dump truncado abre igual pero no descomprime entero.
@@ -703,8 +727,8 @@ echo "✅ Backup $FECHA OK (local + $BUCKET)"
 ```
 
 ```bash
-chmod +x /opt/sistema-interno/backup.sh
-sudo mkdir -p /opt/backups && sudo chown ubuntu:ubuntu /opt/backups
+chmod +x /home/ubuntu/sistema-interno/backup.sh
+mkdir -p /home/ubuntu/backups
 
 # Credenciales del dump, fuera del comando
 cat > ~/.my.cnf <<'EOF'
@@ -714,11 +738,12 @@ password=<password del paso 5>
 EOF
 chmod 600 ~/.my.cnf
 
-/opt/sistema-interno/backup.sh           # correrlo A MANO una vez antes de confiar en el cron
+/home/ubuntu/sistema-interno/backup.sh           # correrlo A MANO una vez antes de confiar en el cron
 
-# MAILTO hace que cron mande el log si el script falla. Sin eso, falla en silencio.
+# El cron corre como `ubuntu`, que NO puede escribir en /var/log: el log va al home.
+# MAILTO hace que cron mande la salida si el script falla. Sin eso, falla en silencio.
 ( crontab -l 2>/dev/null; echo 'MAILTO=soporte@positivemedia.com.ar'; \
-  echo '0 4 * * * /opt/sistema-interno/backup.sh >> /var/log/sistema-backup.log 2>&1' ) | crontab -
+  echo '0 4 * * * /home/ubuntu/sistema-interno/backup.sh >> /home/ubuntu/backups/backup.log 2>&1' ) | crontab -
 ```
 
 ### 11.4 Snapshots (segunda capa)
@@ -781,13 +806,13 @@ aunque el backend esté muerto, así que la raíz daría 200 con el sistema caí
 
 ## 13. Actualizaciones
 
-**`/opt/sistema-interno/deploy.sh`**:
+**`/home/ubuntu/sistema-interno/deploy.sh`**:
 
 ```bash
 #!/bin/bash
 # Actualiza a la última versión del repo: backend recompilado + frontend rebuildeado.
 set -euo pipefail
-cd /opt/sistema-interno
+cd /home/ubuntu/sistema-interno
 git pull
 
 cd backend
@@ -846,7 +871,7 @@ Después de tocar grants: `FLUSH PRIVILEGES` y `sudo systemctl restart sistema-i
 | Línea en el error.log | Causa y arreglo |
 |---|---|
 | `directory index of ".../dist/" is forbidden` | La carpeta existe pero **no tiene `index.html`**: falta compilar el frontend (paso 7) o el build falló. |
-| `Permission denied` / `open() ... failed (13)` | nginx (`www-data`) no puede leer el `dist/`. Necesita **`x` en todo el camino** y `r` en los archivos (paso 8.3). |
+| `Permission denied` / `open() ... failed (13)` | nginx (`www-data`) no puede atravesar el camino hasta el `dist/`. **El sospechoso número uno es `/home/ubuntu`**, que Ubuntu crea con `750`: `ls -ld /home/ubuntu` y, si falta, `sudo chmod o+x /home/ubuntu`. Después, el resto de los permisos del paso 8.3. |
 | `No such file or directory` (404 en vez de 403) | El `root` del server block no apunta a la carpeta real del build. |
 
 Ojo con el ORDEN: nginx (paso 8) asume que el frontend ya está compilado (paso 7). Si se
