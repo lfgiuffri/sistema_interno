@@ -370,14 +370,43 @@ sudo systemctl enable sistema-interno     # sin --now: arranca después de resta
 
 Las variables `VITE_*` se hornean en **build time**, así que un cambio exige recompilar.
 
+⚠️ **`frontend/.env.production` está en `.gitignore`: al clonar el repo NO existe.** Hay que
+crearlo, y es el primer paso del build, no un detalle:
+
 ```bash
 cd /home/ubuntu/sistema-interno/frontend
 npm ci
-VITE_API_URL=https://sys.positivemedia.com.ar/api \
-VITE_SOCKET_URL=https://sys.positivemedia.com.ar \
-VITE_PORTAL_HOST=clientes.positivemedia.com.ar \
+
+cat > .env.production <<'EOF'
+VITE_API_URL=https://sys.positivemedia.com.ar/api
+VITE_SOCKET_URL=https://sys.positivemedia.com.ar
+VITE_PORTAL_HOST=clientes.positivemedia.com.ar
+EOF
+
 npm run build                    # genera dist/ (SPA + service worker de la PWA)
 ```
+
+> ⚠️ **Sin ese archivo el build NO falla: sale "bien" y queda roto.** El código tiene
+> fallback de desarrollo (`import.meta.env.VITE_API_URL || 'http://localhost:3010/api'`), así
+> que la app compila contra `localhost:3010` y recién lo descubrís en el navegador, con
+> `net::ERR_CONNECTION_REFUSED` **y un preflight** en cada llamada — el preflight es la pista:
+> aparece porque `localhost:3010` es cross-origin respecto del dominio, cuando la configuración
+> correcta es mismo origen y no genera ninguno.
+>
+> Va en un ARCHIVO y no como variables en la línea de comandos para que cualquier
+> `npm run build` futuro —a mano, desde `deploy.sh`, de quien sea— tome lo correcto sin que
+> nadie tenga que acordarse.
+
+Control de que quedó horneado lo que corresponde:
+
+```bash
+grep -o "https\?://[a-zA-Z0-9.:/-]*" dist/assets/index-*.js | sort -u | head
+# tiene que salir https://sys.positivemedia.com.ar/api — y NINGÚN localhost:3010
+```
+
+> Después de recompilar, verificá en una ventana de **incógnito**: el service worker de la PWA
+> tiene cacheado el bundle viejo y, aunque con `autoUpdate` se reemplaza solo, puede tardar una
+> recarga y hace creer que el arreglo no funcionó.
 
 **Si el build muere por memoria** (`Killed`, `JavaScript heap out of memory`), dos salidas:
 
@@ -822,9 +851,8 @@ sudo systemctl restart sistema-interno   # las migraciones corren solas al boot 
 
 cd ../frontend
 npm ci
-VITE_API_URL=https://sys.positivemedia.com.ar/api \
-VITE_SOCKET_URL=https://sys.positivemedia.com.ar \
-VITE_PORTAL_HOST=clientes.positivemedia.com.ar \
+# Las VITE_* salen de frontend/.env.production (paso 7), que NO está en el repo.
+test -f .env.production || { echo "FALTA frontend/.env.production: el build saldría apuntando a localhost"; exit 1; }
 npm run build
 
 echo "✅ Deploy OK — $(git rev-parse --short HEAD)"
@@ -863,6 +891,21 @@ Rollback: `git checkout <commit anterior>` + `./deploy.sh` (sin el `git pull`).
 | `JWT_SECRET` / `JWT_PORTAL_SECRET` | En producción el backend **no arranca** sin los dos, y tienen que ser distintos entre sí. |
 
 Después de tocar grants: `FLUSH PRIVILEGES` y `sudo systemctl restart sistema-interno`.
+
+### Si la consola del navegador da `ERR_CONNECTION_REFUSED`
+
+Mirá si la llamada fallida tiene además un **preflight**. Si lo tiene, el frontend está
+pidiendo a un origen distinto del dominio: casi siempre se compiló **sin
+`frontend/.env.production`** (paso 7) y quedó apuntando a `http://localhost:3010/api`, que es
+el fallback de desarrollo del código. No falla el build ni el backend: falla el bundle.
+
+```bash
+grep -o "https\?://[a-zA-Z0-9.:/-]*" ~/sistema-interno/frontend/dist/assets/index-*.js | sort -u | head
+```
+
+Si ahí aparece `localhost:3010`, creá el `.env.production` y recompilá. Si en cambio la URL es
+la correcta y igual no conecta, entonces sí mirá el backend (`systemctl status
+sistema-interno`) y nginx.
 
 ### Si la app da 403 / 404 en el navegador
 
