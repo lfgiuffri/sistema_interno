@@ -1,8 +1,13 @@
-# Deploy en AWS EC2 — Sistema Interno (sin Docker)
+# Deploy en AWS Lightsail — Sistema Interno (sin Docker)
 
 > Runbook completo **de cero**: instancia nueva, Node + MySQL en la misma máquina, backend
 > como servicio de **systemd**, frontend estático y **nginx** con HTTPS de Let's Encrypt.
 > Sin contenedores.
+>
+> Es **Lightsail**, no EC2. La diferencia que más pesa está en los backups: una instancia de
+> Lightsail **no puede llevar un rol IAM**, así que el acceso a S3 va con claves de un usuario
+> IAM dedicado (§11.2). Lo demás que cambia es de consola: firewall propio, IP estática propia
+> y snapshots automáticos incluidos.
 >
 > Reemplaza a [`deploy-vps-oracle.md`](deploy-vps-oracle.md), que quedó como histórico
 > después de que Oracle diera de baja la VM el 25/11/2026.
@@ -10,7 +15,7 @@
 ## Arquitectura resultante
 
 ```
-Internet ──► Security Group (22 / 80 / 443)
+Internet ──► Firewall de Lightsail (22 / 80 / 443)
                │
              nginx (:80/:443, TLS de Let's Encrypt via certbot)
                ├── sys.positivemedia.com.ar
@@ -29,31 +34,33 @@ certificado por dominio alcanza.
 
 ## 0. Decisiones previas
 
-### 0.1 Qué instancia
+### 0.1 Qué plan (bundle)
 
-| | Recomendado | Mínimo | Cómodo |
-|---|---|---|---|
-| Tipo | **t4g.small** (ARM/Graviton, 2 vCPU, 2 GB) | t4g.small | t4g.medium (4 GB) |
-| AMI | **Ubuntu Server 24.04 LTS (arm64)** | — | — |
-| Disco | **gp3, 30 GB** | 20 GB | 50 GB |
+Lightsail vende **planes cerrados**: vCPU, RAM, disco y transferencia vienen juntos.
 
-**Por qué ARM (Graviton)**: sale ~20% menos y el stack no tiene nada que lo impida — la
-única dependencia nativa es `@node-rs/argon2`, que publica binario `linux-arm64-gnu`. Si
-por lo que sea `npm ci` falla pidiendo compilar, pasate a **t3.small** (x86) y seguí igual.
+| | Mínimo | **Recomendado** |
+|---|---|---|
+| Plan (uso general) | 2 GB RAM / 2 vCPU / 60 GB SSD | **4 GB RAM / 2 vCPU / 80 GB SSD** |
+| Blueprint | **OS Only → Ubuntu 24.04 LTS** | igual |
 
-⚠️ **2 GB es ajustado y el build del frontend es lo que primero se queda sin memoria**
-(`vue-tsc` + vite). Por eso el paso 4 crea **swap obligatoriamente**. Si aun así muere con
-`Killed` o `JavaScript heap out of memory`, hay dos salidas en el paso 7.
+Los planes son **x86**: Lightsail no ofrece bundles ARM/Graviton, así que no hay nada que
+decidir ahí. (Verificá el precio del día en la consola — AWS movió la grilla de planes
+varias veces en 2025–2026.)
 
-### 0.2 Por qué MySQL en la misma máquina y no RDS
+⚠️ **Con 2 GB el build del frontend es lo primero que se queda sin memoria** (`vue-tsc` +
+vite, con MySQL ya ocupando su parte). Por eso el paso 4 crea **swap obligatoriamente**, y
+el paso 7 tiene dos salidas si aun así muere con `Killed` o `JavaScript heap out of memory`.
+Si podés gastar la diferencia, el plan de 4 GB evita todo ese capítulo.
 
-RDS tiene backups automáticos y *point-in-time recovery* — justo lo que faltó el 25/11.
-Pero cuesta aparte (de ~USD 15/mes para arriba), suma una red más que configurar, y el
+### 0.2 Por qué MySQL en la misma máquina y no una base administrada
+
+Lightsail vende **bases administradas** (MySQL/PostgreSQL) con backups automáticos y
+restauración a un punto en el tiempo — justo lo que faltó el 25/11. Pero cuesta aparte, y el
 esquema de backups a S3 del paso 11 cubre el mismo riesgo por centavos.
 
-**Queda local.** Si en algún momento el dato vale más que la diferencia de precio, mover a
-RDS es cambiar cuatro variables del `.env` (`DB_HOST`, `DB_USER`, `DB_PASS`, `DB_NAME`) y
-restaurar el dump allá: la app no sabe dónde vive la base.
+**Queda local.** Si algún día el dato vale más que esa diferencia, mudarla es cambiar cuatro
+variables del `.env` (`DB_HOST`, `DB_USER`, `DB_PASS`, `DB_NAME`) y restaurar el dump allá:
+la app no sabe dónde vive la base.
 
 ### 0.3 Qué motor de base
 
@@ -67,62 +74,68 @@ de los dos.
 
 ---
 
-## 1. Crear la instancia EC2
+## 1. Crear la instancia
 
-Consola → **EC2 → Launch instance**:
+Consola de **Lightsail → Instances → Create instance**:
 
 | Campo | Valor |
 |---|---|
+| Región | La que elijas (anotala: el bucket del paso 11 va en **otra**) |
+| Platform | Linux/Unix |
+| Blueprint | **OS Only → Ubuntu 24.04 LTS** |
+| Plan | 4 GB / 2 vCPU / 80 GB (o 2 GB si vas al mínimo — ver §0.1) |
 | Name | `sistema-interno` |
-| AMI | Ubuntu Server 24.04 LTS (arm64) |
-| Instance type | `t4g.small` |
-| Key pair | Crear uno nuevo y **guardar el `.pem`** (sin eso no entrás) |
-| Network | VPC default, subnet pública, **Auto-assign public IP: Enable** |
-| Security group | El del paso 2 |
-| Storage | 30 GiB **gp3** |
+| SSH key | La default de la región, o subí la tuya. **Descargá el `.pem`** |
 
-**Antes de lanzar**, en *Advanced → Storage*, desmarcá **Delete on termination** del volumen
-raíz.
+> ⚠️ La instancia **no aparece en la consola de EC2**. Lightsail es un servicio aparte con su
+> propia consola, su propio firewall y su propia IP estática. Todo lo que diga "EC2 →" en un
+> tutorial no aplica acá.
 
-> Que el disco sobreviva a la terminación de la instancia no es un backup —  es un plazo.
-> Lo que de verdad cubre es el paso 11. Pero cuesta un click y es exactamente la red que no
-> hubo la vez pasada.
+**Apenas creada**, activá los snapshots automáticos: *la instancia → Snapshots → Automatic
+snapshots → Enable*, con el horario en la madrugada.
 
-## 2. Security Group
+> Activarlos es gratis (se paga solo el almacenamiento) y guarda **7 diarios**, reemplazando
+> el más viejo. No reemplaza al backup del paso 11 —un snapshot es la máquina entera, no un
+> dump que puedas abrir y revisar— pero convierte "rehacer el servidor" en un rato. Es la red
+> que no hubo la vez pasada y cuesta dos clicks.
 
-**EC2 → Security Groups → Create**, nombre `sistema-interno-sg`. Reglas de **entrada**:
+## 2. Firewall
 
-| Tipo | Puerto | Origen | Para |
+*La instancia → **Networking** → IPv4 Firewall*. Tienen que quedar estas tres reglas:
+
+| Aplicación | Protocolo | Puerto | Restringido a |
 |---|---|---|---|
-| SSH | 22 | **Tu IP** (`Mi IP` en la consola) | Administración |
-| HTTP | 80 | `0.0.0.0/0` | Redirige a HTTPS + desafío de certbot |
-| HTTPS | 443 | `0.0.0.0/0` | La app, el portal y los agentes de mantenimiento |
+| SSH | TCP | 22 | **Tu IP** |
+| HTTP | TCP | 80 | Cualquiera | 
+| HTTPS | TCP | 443 | Cualquiera |
 
-Salida: dejá la default (todo permitido). Los agentes de los VPS **entran** por 443; no hay
-que abrirles nada más.
+El 80 y el 443 van abiertos (el 80 lo necesita el desafío de certbot y para redirigir). El
+**22 se restringe a tu IP** con *Restrict to IP address*: Lightsail lo deja abierto al mundo
+por default.
 
 **No abrir 3010 ni 3306.** El backend escucha en localhost detrás de nginx y MySQL no se
-expone.
+expone. Los agentes de los VPS de mantenimiento **entran por 443**; no hay que abrirles nada.
 
-> A diferencia de la imagen de Ubuntu de Oracle, la de AWS **no trae iptables restrictivo**:
-> el Security Group es todo el firewall y no hay que tocar nada dentro de la VM. No
-> habilites `ufw` sin agregar antes el 22 — es la forma más común de quedarse afuera.
+> La imagen de Ubuntu de Lightsail **no trae iptables restrictivo** (a diferencia de la de
+> Oracle): el firewall de la consola es todo el filtro y no hay que tocar nada adentro de la
+> VM. No habilites `ufw` sin abrir antes el 22 — es la forma más común de quedarse afuera.
 
-## 3. Elastic IP + DNS
+## 3. IP estática + DNS
 
-Sin Elastic IP, la IP pública **cambia cada vez que parás y arrancás la instancia**, y el
-DNS queda apuntando a la nada.
+⚠️ **Sin IP estática, parar la instancia le suelta la IP pública** y al arrancarla vuelve con
+otra: el DNS queda apuntando a la nada y certbot no puede renovar.
 
 ```
-EC2 → Elastic IPs → Allocate → Associate → (la instancia)
+Lightsail → Networking → Create static IP → attach a la instancia
 ```
 
-Después, dos registros **A** apuntando a esa IP:
+Es gratis mientras esté asociada a una instancia (hay 5 por cuenta). Después, dos registros
+**A** apuntando a esa IP:
 
 | Nombre | Tipo | Valor |
 |---|---|---|
-| `sys.positivemedia.com.ar` | A | Elastic IP |
-| `clientes.positivemedia.com.ar` | A | Elastic IP |
+| `sys.positivemedia.com.ar` | A | La IP estática |
+| `clientes.positivemedia.com.ar` | A | La IP estática |
 
 Verificá que resuelvan **antes** del paso 8: sin DNS propagado, certbot falla el desafío
 HTTP-01 y deja el vhost a medio convertir.
@@ -135,7 +148,7 @@ dig +short clientes.positivemedia.com.ar
 ## 4. Sistema base
 
 ```bash
-ssh -i sistema-interno.pem ubuntu@<Elastic IP>
+ssh -i <tu-clave>.pem ubuntu@<IP estática>
 ```
 
 ```bash
@@ -326,7 +339,7 @@ NODE_OPTIONS=--max-old-space-size=1536 npm run build
 
 # B) Compilar en tu máquina y subir solo el resultado (más rápido y no toca el server)
 #    — desde tu PC, en frontend/:
-rsync -avz --delete dist/ ubuntu@<Elastic IP>:/opt/sistema-interno/frontend/dist/
+rsync -avz --delete dist/ ubuntu@<IP estática>:/opt/sistema-interno/frontend/dist/
 ```
 
 ## 8. nginx + certbot
@@ -482,10 +495,10 @@ sudo chmod -R o+rX /opt/sistema-interno/frontend/dist
 Desde tu PC, subí el paquete de restauración:
 
 ```bash
-scp -i sistema-interno.pem \
+scp -i <tu-clave>.pem \
     /home/leonel/Documentos/positivemedia/restauracion-produccion-20261125/db.sql.gz \
     /home/leonel/Documentos/positivemedia/restauracion-produccion-20261125/storage.tar.gz \
-    ubuntu@<Elastic IP>:/tmp/
+    ubuntu@<IP estática>:/tmp/
 ```
 
 En el servidor:
@@ -538,8 +551,23 @@ curl https://sys.positivemedia.com.ar/api/health   # → { "ok": true, "baseMs":
 
 ## 11. Backups a S3
 
-Lo que faltó la vez pasada. En AWS esto sale mejor que con rclone, porque la instancia puede
-escribir en S3 **con un rol IAM y sin credenciales en disco**.
+Lo que faltó la vez pasada.
+
+⚠️ **Acá Lightsail obliga a un diseño distinto al de EC2.** Una instancia de Lightsail **no
+admite un rol IAM** (los *instance profiles* son de EC2), así que no hay forma de que escriba
+en S3 sin credenciales. Las dos opciones reales:
+
+| | Bucket de **Lightsail** (adjuntando la instancia) | **S3** con usuario IAM *(lo que usa este runbook)* |
+|---|---|---|
+| Credenciales en disco | No | Sí, una clave de acceso |
+| Región | **Obligatoriamente la misma** que la instancia | Cualquiera → se usa **otra** |
+| Permiso que recibe la instancia | **Acceso total** al bucket: puede borrar los backups | Solo escribir: no puede borrarlos **ni leerlos** |
+
+Se elige **S3**. La clave en disco parece el punto débil, pero una clave que *solo puede
+escribir* en un bucket privado no sirve para casi nada si se filtra, mientras que el acceso
+total del bucket de Lightsail deja que quien entre al servidor borre los backups — que es
+exactamente el escenario en el que más se los necesita. De paso, S3 permite poner el bucket
+en otra región.
 
 ### 11.1 El bucket
 
@@ -559,10 +587,10 @@ Después, **Management → Lifecycle rule** (`retencion`, aplica a todo el bucke
 
 El lifecycle es el que hace la limpieza, no el script. Eso es a propósito — ver 11.2.
 
-### 11.2 El rol IAM (sin DeleteObject)
+### 11.2 El usuario IAM (solo escritura)
 
-**IAM → Roles → Create role** → *AWS service* → *EC2*, nombre `sistema-interno-backup`, con
-esta política inline:
+**IAM → Users → Create user**, nombre `sistema-interno-backup`, **sin** acceso a la consola.
+Política inline:
 
 ```json
 {
@@ -570,7 +598,7 @@ esta política inline:
   "Statement": [
     {
       "Effect": "Allow",
-      "Action": ["s3:PutObject", "s3:ListBucket", "s3:GetObject"],
+      "Action": ["s3:PutObject", "s3:ListBucket"],
       "Resource": [
         "arn:aws:s3:::positivemedia-sistema-interno-backups",
         "arn:aws:s3:::positivemedia-sistema-interno-backups/*"
@@ -580,17 +608,35 @@ esta política inline:
 }
 ```
 
-> **`s3:DeleteObject` no está, y es deliberado.** Si alguien entra al servidor, puede romper
-> la base — pero **no puede borrar los backups**. Por eso la retención la hace el lifecycle
-> del bucket y no un `rm` del script. Un backup que el servidor comprometido puede destruir
-> no protege contra el escenario en que más se lo necesita.
+> **Lo que NO está es tan importante como lo que está.**
+>
+> - Sin **`s3:DeleteObject`**: si alguien entra al servidor puede romper la base, pero **no
+>   puede borrar los backups**. Por eso la retención la hace el lifecycle del bucket y no un
+>   `rm` del script.
+> - Sin **`s3:GetObject`**: los backups incluyen el `.env` con TODOS los secretos (JWT, VAPID,
+>   SMTP, la contraseña de MySQL). Si el servidor pudiera leer el bucket, una clave filtrada
+>   serviría para bajárselos. **Restaurar se hace desde tu máquina**, con tus credenciales de
+>   administrador, no desde la instancia.
+>
+> El resultado es una clave que solo puede empujar archivos a un bucket privado: el peor caso
+> si se filtra es que alguien te suba basura ahí.
 
-Asociar el rol: **EC2 → la instancia → Actions → Security → Modify IAM role**.
+Creá una **access key** para ese usuario (*Security credentials → Create access key → Other*)
+y configurala en la instancia:
 
 ```bash
 sudo snap install aws-cli --classic
-aws sts get-caller-identity       # tiene que responder con el rol, sin configurar claves
+aws configure                     # Access Key, Secret, región del BUCKET, output: json
+chmod 600 ~/.aws/credentials
+
+# Control: tiene que poder listar y subir, y FALLAR al bajar.
+aws s3 ls s3://positivemedia-sistema-interno-backups/
+echo hola > /tmp/prueba.txt && aws s3 cp /tmp/prueba.txt s3://positivemedia-sistema-interno-backups/
+aws s3 cp s3://positivemedia-sistema-interno-backups/prueba.txt /tmp/x   # debe dar AccessDenied
 ```
+
+Ese `AccessDenied` del último comando **es el resultado correcto**: confirma que la clave del
+servidor no puede leer los backups.
 
 ### 11.3 `backup.sh`
 
@@ -647,19 +693,32 @@ chmod 600 ~/.my.cnf
   echo '0 4 * * * /opt/sistema-interno/backup.sh >> /var/log/sistema-backup.log 2>&1' ) | crontab -
 ```
 
-### 11.4 Snapshots del disco (segunda capa)
+### 11.4 Snapshots (segunda capa)
 
-Los backups de arriba cubren los datos. Un snapshot cubre **la máquina entera**, y es lo que
-convierte "rehacer el servidor" en un rato en vez de un día.
+Ya quedaron activados en el paso 1. Los backups de arriba cubren **los datos**; el snapshot
+cubre **la máquina entera** —sistema, nginx, systemd, certificados— y es lo que convierte
+"rehacer el servidor" en un rato en vez de un día.
 
-**AWS Backup → Create backup plan** → regla diaria, retención 7 días, recurso = la instancia.
-Cuesta centavos y no requiere tocar nada adentro de la VM.
+Las dos capas no se reemplazan: del snapshot no podés sacar la base de anteayer para mirar
+una fila, y del dump no sale un servidor andando.
+
+```bash
+# Verificar que estén corriendo (o activarlos si te los salteaste)
+Lightsail → la instancia → Snapshots → Automatic snapshots
+```
+
+⚠️ Guarda **7 diarios** y pisa el más viejo. Si alguna vez querés conservar uno —antes de una
+migración grande, por ejemplo— copialo a **snapshot manual**, que no caduca.
+
+⚠️ Restaurar un snapshot crea una **instancia nueva**: hay que **reasignarle la IP estática** y
+revisar el DNS. No se restaura "sobre" la instancia existente.
 
 ### 11.5 Probar la restauración
 
 > Un backup que nunca restauraste es una hipótesis, no un respaldo.
 
-Una vez por trimestre, en cualquier máquina con MySQL (alcanza la de desarrollo):
+Una vez por trimestre, **desde tu máquina** (con tus credenciales de administrador: la clave
+del servidor no puede bajar nada, por 11.2):
 
 ```bash
 aws s3 cp s3://positivemedia-sistema-interno-backups/db-<FECHA>.sql.gz /tmp/
@@ -776,5 +835,5 @@ free -h                    # ¿hay swap activa? (paso 4)
 
 ### Si la IP pública cambió
 
-Faltó la Elastic IP (paso 3), o se desasoció. Mientras tanto el DNS apunta a la nada y
+Falta la IP estática (paso 3), o se desasoció al parar la instancia. Mientras tanto el DNS apunta a la nada y
 certbot no va a poder renovar.

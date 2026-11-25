@@ -1,7 +1,7 @@
 # Deploy en VPS de Oracle Cloud — Sistema Interno (sin Docker)
 
 > ⚠️ **HISTÓRICO.** El 25/11/2026 Oracle dio de baja la VM sin aviso y se perdió la base
-> entera. La producción pasó a **AWS EC2**: el runbook vigente es
+> entera. La producción pasó a **AWS Lightsail**: el runbook vigente es
 > [`deploy-aws.md`](deploy-aws.md).
 >
 > Este documento se conserva porque lo específico de OCI (Security List + iptables de la
