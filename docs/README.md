@@ -29,6 +29,7 @@ App de administración de Positive Media: **single-tenant**, modular (backend No
 | [responsive.md](responsive.md) | cómo auditar el responsive (scripts que miden, no miran) + las reglas que salieron de auditar las 37 vistas en celular |
 | [sql/](sql/) | scripts SQL sueltos para actualizar a mano una base ya en producción (alternativa al runner de migraciones) |
 | [migracion-legado.md](migracion-legado.md) | migración de DATOS del sistema PHP legado (`npm run migrar_legado`): mapeo de tablas, permisos → capabilities, usuarios y contraseñas |
+| [deploy-aws.md](deploy-aws.md) | **runbook de producción**: instancia EC2 de cero, MySQL 8, systemd, nginx + certbot (app y portal), restauración del dump, backups a S3 y watchdog externo |
 
 ## Decisiones de arquitectura (ADRs)
 

@@ -1,5 +1,13 @@
 # Deploy en VPS de Oracle Cloud — Sistema Interno (sin Docker)
 
+> ⚠️ **HISTÓRICO.** El 25/11/2026 Oracle dio de baja la VM sin aviso y se perdió la base
+> entera. La producción pasó a **AWS EC2**: el runbook vigente es
+> [`deploy-aws.md`](deploy-aws.md).
+>
+> Este documento se conserva porque lo específico de OCI (Security List + iptables de la
+> imagen de Ubuntu de Oracle) no está en el otro y haría falta si alguna vez se vuelve. Todo
+> lo demás —nginx, systemd, MySQL, el vhost del portal, los backups— vive actualizado allá.
+
 > Runbook para correr el sistema **directo en el servidor** (bare metal): Node + MySQL
 > ya instalados en la VM, backend como servicio de **systemd**, frontend estático y
 > **nginx** como servidor web con HTTPS de Let's Encrypt (certbot). Sin contenedores.
