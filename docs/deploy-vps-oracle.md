@@ -124,8 +124,11 @@ DB_PASS=<password del usuario sistema>
 # REDIS_HOST=127.0.0.1
 # REDIS_PORT=6379
 
-# Seguridad (OBLIGATORIO: el backend no arranca sin JWT_SECRET en producción)
+# Seguridad (OBLIGATORIO: el backend no arranca sin estos dos en producción)
 JWT_SECRET=<openssl rand -hex 48>
+# El del portal de clientes DEBE ser distinto del interno: es la segunda superficie de
+# autenticación y compartir el secreto dejaría que un token de cliente valga adentro.
+JWT_PORTAL_SECRET=<openssl rand -hex 48>
 
 # Admin inicial (cambiar la contraseña al primer login)
 ADMINUSER=admin
@@ -139,9 +142,26 @@ PUBLIC_API_URL=https://sys.positivemedia.com.ar/api
 FRONTEND_URL=https://sys.positivemedia.com.ar
 AUTO_MIGRATE=true
 
+# Correo (sin SMTP los mails se loguean por consola: el portal de clientes no avisa nada)
+SMTP_HOST=
+SMTP_PORT=
+SMTP_SECURE=false
+SMTP_USER=
+SMTP_PASS=
+MAIL_FROM=
+
+# Web Push (sin claves VAPID no hay notificaciones al navegador). Generarlas UNA vez con
+# `npx web-push generate-vapid-keys` y guardarlas: cambiarlas mata las suscripciones.
+VAPID_PUBLIC_KEY=
+VAPID_PRIVATE_KEY=
+VAPID_SUBJECT=mailto:soporte@positivemedia.com.ar
+
 # Observabilidad opcional (GlitchTip/Sentry) — vacío = no-op
 SENTRY_DSN=
 ```
+
+> El listado completo de variables está en `backend/.env.example`. Este `.env` entero va
+> al backup (§9): no se puede reconstruir de memoria.
 
 Compilar, inicializar la base (idempotente: schema + seeds la primera vez) y probar:
 
@@ -413,28 +433,142 @@ fi
 
 ## 9. Backups
 
+> ⚠️ **Lección del 25/11/2026.** Este runbook dejaba el backup en `/opt/backups`, en el
+> mismo disco de la VM, y la copia afuera como un «idealmente» al pie. Oracle dio de baja
+> la instancia sin aviso y se perdió todo: la base y los backups juntos.
+> **Un backup en el mismo disco no es un backup.** Cubre el borrado accidental de una
+> tabla; no cubre perder el servidor, que es el caso que de verdad duele. La copia a un
+> destino externo **no es opcional** y el script falla si no la puede hacer.
+
+### 9.1 Qué hay que respaldar
+
+| Qué | Dónde vive | ¿Se recupera de otro lado? |
+|---|---|---|
+| Base de datos | MySQL `sistema_interno` | **No.** Es lo único irreemplazable. |
+| Adjuntos | `backend/storage/`, `backend/public/storage/` | **No.** Los registros están en la base, los binarios no. |
+| `.env` | `/opt/sistema-interno/backend/.env` | Se regenera, pero con costo (ver 9.2). |
+| Código | GitHub | Sí, ya está afuera de la VM. |
+
+### 9.2 Qué cuesta perder el `.env`
+
+No es catastrófico, pero tampoco gratis — por eso va en el backup:
+
+| Variable | Si se regenera |
+|---|---|
+| `JWT_SECRET` / `JWT_PORTAL_SECRET` | Se cierran todas las sesiones, internas y del portal. Molesto, no grave. |
+| `VAPID_PUBLIC_KEY` / `VAPID_PRIVATE_KEY` | **Mueren todas las suscripciones push.** Cada usuario tiene que volver a activarlas, navegador por navegador. |
+| `SMTP_*` | Hay que recuperar la credencial del proveedor de correo. |
+
+Lo que **no** está en el `.env` son los tokens de los agentes de mantenimiento: viven
+hasheados en `servidores.tokenHash`, así que los cubre el dump. Perder la base implica
+**reinstalar el agente en cada VPS**, porque el token no se puede recuperar de un hash.
+
+### 9.3 `backup.sh`
+
 **`/opt/sistema-interno/backup.sh`**:
 
 ```bash
 #!/bin/bash
-# Backup diario: dump de la base + adjuntos. Retención 14 días.
-set -e
+# Backup diario: base + adjuntos + .env. Copia local (14 días) y copia OBLIGATORIA afuera.
+# set -e + pipefail: si la copia externa falla, el script falla. Un backup que solo quedó
+# en esta VM no cuenta como backup hecho.
+set -euo pipefail
+
 DIR=/opt/backups/sistema-interno
-mkdir -p "$DIR"
+REMOTO=oci:sistema-interno-backups     # remote de rclone — ver 9.4
 FECHA=$(date +%F)
+mkdir -p "$DIR"
+
 # Credenciales en ~/.my.cnf del usuario del cron ([mysqldump] user/password) — no en el comando.
-mysqldump --single-transaction sistema_interno | gzip > "$DIR/db-$FECHA.sql.gz"
-tar czf "$DIR/storage-$FECHA.tar.gz" -C /opt/sistema-interno/backend storage public/storage 2>/dev/null || true
-find "$DIR" -mtime +14 -delete
+mysqldump --single-transaction --routines --triggers \
+          --default-character-set=utf8mb4 sistema_interno | gzip > "$DIR/db-$FECHA.sql.gz"
+tar czf "$DIR/storage-$FECHA.tar.gz" -C /opt/sistema-interno/backend storage public/storage
+cp /opt/sistema-interno/backend/.env "$DIR/env-$FECHA.txt"
+chmod 600 "$DIR/env-$FECHA.txt"        # lleva secretos: no queda legible por otros
+
+# Verificación mínima: un dump truncado abre igual pero no descomprime entero.
+gzip -t "$DIR/db-$FECHA.sql.gz"
+test "$(stat -c%s "$DIR/db-$FECHA.sql.gz")" -gt 10000 || { echo "dump sospechosamente chico"; exit 1; }
+
+# ── Copia afuera de la VM. Si esto falla, el backup del día NO está hecho. ──
+rclone copy "$DIR/db-$FECHA.sql.gz"      "$REMOTO/" --retries 3
+rclone copy "$DIR/storage-$FECHA.tar.gz" "$REMOTO/" --retries 3
+rclone copy "$DIR/env-$FECHA.txt"        "$REMOTO/" --retries 3
+
+find "$DIR" -mtime +14 -delete                              # local: 14 días
+rclone delete "$REMOTO/" --min-age 90d                      # afuera: 90 días
+echo "✅ Backup $FECHA OK (local + $REMOTO)"
 ```
 
 ```bash
 chmod +x /opt/sistema-interno/backup.sh
-( crontab -l 2>/dev/null; echo '0 4 * * * /opt/sistema-interno/backup.sh >> /var/log/sistema-backup.log 2>&1' ) | crontab -
+# MAILTO hace que cron mande el log si el script falla: sin eso, falla en silencio.
+( crontab -l 2>/dev/null; echo 'MAILTO=soporte@positivemedia.com.ar'; \
+  echo '0 4 * * * /opt/sistema-interno/backup.sh >> /var/log/sistema-backup.log 2>&1' ) | crontab -
 ```
 
-Idealmente copiar `/opt/backups` afuera de la VM (OCI Object Storage con `rclone`, u
-otro destino) — un backup en el mismo disco no cubre la pérdida de la VM.
+### 9.4 Configurar el destino externo (rclone)
+
+Una vez, en la VM. El bucket va en una **región o cuenta distinta** de la VM — si el
+destino muere con el mismo incidente que el servidor, no sirvió de nada.
+
+```bash
+sudo apt install rclone
+rclone config          # new remote → "oci" → Object Storage (o S3 compatible)
+rclone mkdir oci:sistema-interno-backups
+rclone ls   oci:sistema-interno-backups    # tiene que responder sin error
+```
+
+> Cualquier destino sirve (OCI Object Storage, S3, Backblaze B2, un NAS por SFTP). Lo que
+> no sirve es otro disco de la misma VM ni un bucket de la misma cuenta que se da de baja.
+
+### 9.5 Restaurar en un servidor nuevo
+
+Lo que faltaba documentar. Pasos, después de completar las secciones 0 a 7:
+
+```bash
+# 1. Traer el backup del destino externo
+rclone copy oci:sistema-interno-backups/db-<FECHA>.sql.gz      /tmp/
+rclone copy oci:sistema-interno-backups/storage-<FECHA>.tar.gz /tmp/
+
+# 2. Base vacía (la del paso 4) — NO correr initDb: el dump ya trae schema y datos
+mysql -u root -p -e "DROP DATABASE IF EXISTS sistema_interno; \
+  CREATE DATABASE sistema_interno CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;"
+zcat /tmp/db-<FECHA>.sql.gz | mysql -u sistema -p sistema_interno
+
+# 3. Adjuntos
+tar xzf /tmp/storage-<FECHA>.tar.gz -C /opt/sistema-interno/backend
+chown -R sistema:sistema /opt/sistema-interno/backend/storage \
+                         /opt/sistema-interno/backend/public/storage
+
+# 4. .env: restaurar el del backup. Si se perdió, generar secretos nuevos y asumir 9.2.
+#    AUTO_MIGRATE=true al arrancar completa las migraciones que le falten al dump.
+systemctl start sistema-interno
+```
+
+Después de levantar, dos cosas que el dump **no** resuelve solo:
+
+1. **Reinstalar el agente en cada VPS** (sección del módulo mantenimiento): el token se
+   guarda hasheado y hay que emitir uno nuevo por servidor.
+2. **Avisar que hay que reactivar las notificaciones push** si el `.env` es nuevo.
+
+### 9.6 Probar la restauración
+
+> Un backup que nunca restauraste es una hipótesis, no un respaldo.
+
+Una vez por trimestre, en cualquier máquina con MySQL (alcanza la de desarrollo):
+
+```bash
+rclone copy oci:sistema-interno-backups/db-<FECHA>.sql.gz /tmp/
+mysql -e "DROP DATABASE IF EXISTS prueba_restore; CREATE DATABASE prueba_restore;"
+zcat /tmp/db-<FECHA>.sql.gz | mysql prueba_restore
+mysql prueba_restore -e "SELECT COUNT(*) FROM clientes; SELECT COUNT(*) FROM abonos; \
+                         SELECT name FROM schema_migrations ORDER BY name DESC LIMIT 1;"
+mysql -e "DROP DATABASE prueba_restore;"
+```
+
+Si los conteos son razonables y la última migración es la que corresponde al código
+desplegado, el backup sirve.
 
 ## 10. Actualizaciones
 
