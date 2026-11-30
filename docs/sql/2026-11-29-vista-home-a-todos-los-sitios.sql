@@ -1,4 +1,12 @@
 -- =====================================================================================
+--  Sistema Interno — Vista `/` para los sitios que no tienen ninguna · 29/11/2026
+-- =====================================================================================
+--
+--    mysqldump -u sistema -p sistema_interno > backup-antes-vista-home.sql
+--    mysql -u sistema -p < 2026-11-29-vista-home-a-todos-los-sitios.sql
+--
+--  ES RE-EJECUTABLE.
+--
 -- Agrega la vista `/` (la home) a todos los sitios que hoy no tienen ninguna.
 --
 -- CUÁNDO SIRVE: después de cargar sitios por fuera del alta de la app (import SQL,
@@ -7,11 +15,13 @@
 -- chequea**: el monitoreo recorre `sitio_vistas`, no `sitios_web`. Deja de vigilarse en
 -- silencio, que es el peor modo de falla posible para esta tabla.
 --
--- ANTES DE CORRER:
---    mysqldump -u sistema -p sistema_interno > backup-antes-vista-home.sql
---
 -- Es IDEMPOTENTE: se puede correr las veces que haga falta.
 -- =====================================================================================
+
+-- El script elige la base por su cuenta, así que corre igual con `mysql -u sistema -p`,
+-- con `sudo mysql` o pegado en una sesión ya abierta. Si tu base se llama distinto,
+-- cambiá esta línea (sin ella, da «ERROR 1046 (3D000): No database selected»).
+USE `sistema_interno`;
 
 -- ── 1. Qué va a pasar (correr primero, no modifica nada) ──────────────────────────────
 SELECT COUNT(*) AS 'sitios que van a recibir la vista /'
