@@ -112,6 +112,16 @@ vencer o vencido, más un «algo por vencer o vencido» que junta los cuatro cas
 abiertos** y **rama**. Las dos opciones «Sin servicio» / «Sin servidor» existen porque un sitio
 sin asignar es justamente lo que se busca cuando se está ordenando el inventario.
 
+⚠️ El de **activo/inactivo** es el ÚNICO que arranca puesto: **«Solo activos»**. Un sitio dado
+de baja no se chequea, así que mezclarlo con los vivos sólo ensucia el listado y descuadra lo
+que uno cuenta a ojo contra el panel. Eso trae tres detalles que hay que respetar si se toca:
+«Limpiar filtros» vuelve a ESE valor y no a vacío; `hayFiltros` compara contra el default (si
+no, el listado arrancaría anunciando filtros que nadie puso, y «Limpiar» quedaría encendido
+para siempre); y el cartel de lista vacía mira si hay sitios CARGADOS en vez de si hay filtros
+puestos — con todos los sitios inactivos no hay «filtro puesto», y antes caía en el cartel que
+invita a cargar el primero cuando ya hay veinte. El contador «X de Y» sigue la misma lógica:
+aparece cuando falta algo a la vista, sea quien sea el que lo esconde.
+
 El de **rama** responde a la pregunta de todos los días: «¿qué clientes quedaron en
 `development`?». Sus opciones salen de los datos y no de una lista fija, porque la rama la lee el
 agente de `config_site.php` y un cliente puede estar en una rama de prueba con cualquier

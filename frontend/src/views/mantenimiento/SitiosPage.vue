@@ -87,7 +87,11 @@ const normalizar = (s: string): string =>
 const fEstado = ref('')      // online | sin_marcador | offline | desconocido
 const fServicio = ref('')    // id de servicio, o 'sin'
 const fServidor = ref('')    // id de servidor, o 'sin'
-const fActivo = ref('')      // si | no
+// Arranca en «solo activos»: un sitio dado de baja no se chequea, así que mezclarlo con los
+// vivos sólo ensucia el listado y descuadra lo que uno cuenta a ojo contra el panel. Los
+// inactivos siguen a un clic, en el mismo selector.
+const ACTIVO_POR_DEFECTO = 'si'
+const fActivo = ref(ACTIVO_POR_DEFECTO)      // si | no | '' (todos)
 const fVence = ref('')       // dominio_por_vencer | dominio_vencido | tls_* | cualquiera
 const fIncidentes = ref(false)
 const fNuestros = ref('')    // si | no  («es un sitio nuestro» = verifica el marcador)
@@ -96,15 +100,23 @@ const fNuestros = ref('')    // si | no  («es un sitio nuestro» = verifica el 
 // no se sabe en qué rama está, 'nofg' = ni siquiera usa FullGlass.
 const fRama = ref('')
 
-/** ¿Hay algún filtro puesto (además del buscador)? */
+/**
+ * ¿Hay algún filtro puesto (además del buscador)?
+ *
+ * `fActivo` se compara contra SU DEFAULT y no contra vacío: si no, el listado arrancaría
+ * anunciando que hay filtros puestos sin que nadie tocara nada, y «Limpiar» quedaría
+ * encendido para siempre — apretarlo devuelve al default, que es justo este valor.
+ */
 const hayFiltros = computed(() =>
-  !!(fEstado.value || fServicio.value || fServidor.value || fActivo.value || fVence.value
-    || fNuestros.value || fRama.value) || fIncidentes.value,
+  !!(fEstado.value || fServicio.value || fServidor.value || fVence.value
+    || fNuestros.value || fRama.value) || fIncidentes.value
+    || fActivo.value !== ACTIVO_POR_DEFECTO,
 )
 
 function limpiarFiltros(): void {
   fEstado.value = ''; fServicio.value = ''; fServidor.value = ''
-  fActivo.value = ''; fVence.value = ''; fNuestros.value = ''; fRama.value = ''
+  fActivo.value = ACTIVO_POR_DEFECTO
+  fVence.value = ''; fNuestros.value = ''; fRama.value = ''
   fIncidentes.value = false
 }
 
@@ -607,21 +619,33 @@ onIonViewWillEnter(() => { if (loadedOnce) void store.fetchSitios() })
           </table>
         </div>
 
-        <!-- La búsqueda no encontró nada: es distinto de no tener sitios cargados. -->
-        <div v-else-if="busqueda || hayFiltros" class="ds-card flex flex-col items-center py-14 text-center">
+        <!--
+          Hay sitios cargados pero ninguno a la vista. La condición mira `store.sitios` y NO
+          `busqueda || hayFiltros`: desde que el listado arranca en «solo activos», un conjunto
+          de sitios todos inactivos no cuenta como «filtro puesto» y caía en el cartel de
+          abajo, que invita a cargar el primero cuando ya hay veinte.
+        -->
+        <div v-else-if="store.sitios.length" class="ds-card flex flex-col items-center py-14 text-center">
           <div class="w-10 h-10 rounded-lg bg-surface-2 grid place-items-center mb-3">
             <IonIcon :icon="searchOutline" class="text-[18px] text-ink-faint" />
           </div>
           <p class="text-sm font-medium text-ink">
-            {{ busqueda ? `Ningún sitio coincide con «${busqueda}»` : 'Ningún sitio pasa los filtros' }}
+            {{ busqueda ? `Ningún sitio coincide con «${busqueda}»`
+              : hayFiltros ? 'Ningún sitio pasa los filtros'
+              : 'Ningún sitio activo' }}
           </p>
           <p class="text-xs text-ink-faint mt-1">
             {{ busqueda && hayFiltros ? 'Se busca por nombre y por URL, dentro de los filtros puestos.'
-              : busqueda ? 'Se busca por nombre y por URL.' : 'Probá aflojar alguno.' }}
+              : busqueda ? 'Se busca por nombre y por URL.'
+              : hayFiltros ? 'Probá aflojar alguno.'
+              : `Los ${store.sitios.length} sitios cargados están inactivos, y el listado muestra solo los activos.` }}
           </p>
-          <button class="ds-btn-secondary mt-4" @click="busqueda = ''; limpiarFiltros()">
+          <button v-if="busqueda || hayFiltros" class="ds-btn-secondary mt-4" @click="busqueda = ''; limpiarFiltros()">
             Limpiar {{ busqueda && hayFiltros ? 'todo' : busqueda ? 'la búsqueda' : 'los filtros' }}
           </button>
+          <!-- Sin filtros puestos el botón de limpiar no haría nada: lo que destraba es
+               justamente apagar el default. -->
+          <button v-else class="ds-btn-secondary mt-4" @click="fActivo = ''">Mostrar los inactivos</button>
         </div>
 
         <div v-else class="ds-card flex flex-col items-center py-14 text-center">
@@ -633,7 +657,11 @@ onIonViewWillEnter(() => { if (loadedOnce) void store.fetchSitios() })
           <button v-if="meStore.can('sitios:create')" class="ds-btn-primary mt-4" @click="abrirForm()">Agregar el primero</button>
         </div>
 
-        <p v-if="(busqueda || hayFiltros) && sitiosFiltrados.length" class="text-2xs text-ink-faint mt-2">
+        <!-- Se muestra cuando falta algo a la vista, sea quien sea el que lo esconde. Atarlo a
+             `hayFiltros` dejaba sin avisar justo al caso nuevo: el filtro de activos por
+             defecto, que no cuenta como filtro puesto pero igual oculta sitios. -->
+        <p v-if="sitiosFiltrados.length && sitiosFiltrados.length !== store.sitios.length"
+           class="text-2xs text-ink-faint mt-2">
           {{ sitiosFiltrados.length }} de {{ store.sitios.length }} sitios.
         </p>
 
