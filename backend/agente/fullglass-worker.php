@@ -85,32 +85,64 @@ function api($metodo, $ruta, $cuerpo = null)
  * @param string $rutaBase Carpeta a recorrer (una subcarpeta por cliente).
  * @return array<int,array<string,mixed>> Sitios con `ruta`, `cfg` y, si falló, `problema`.
  */
-function descubrirSitios($rutaBase, $claveRama = 'branch')
+function descubrirSitios($rutaBase, $claveRama = 'branch', $rutasExtra = array())
 {
     $sitios = [];
+    $vistas = [];
     foreach (glob(rtrim($rutaBase, '/') . '/*', GLOB_ONLYDIR) ?: [] as $dir) {
-        $archivo = "$dir/configs/config_site.php";
-        if (!is_readable($archivo)) {
-            $sitios[] = ['ruta' => $dir, 'problema' => 'no se encontró configs/config_site.php'];
-            continue;
-        }
-        $cfg = (static function () use ($archivo) {
-            $arrayConfig = null;
-            include $archivo;
-            return is_array($arrayConfig ?? null) ? $arrayConfig : null;
-        })();
+        $sitios[] = inspeccionarSitio($dir, $claveRama);
+        $vistas[rtrim($dir, '/')] = true;
+    }
 
-        if (!$cfg || empty($cfg['db_name'])) {
-            $sitios[] = ['ruta' => $dir, 'problema' => 'config_site.php no define $arrayConfig'];
-            continue;
-        }
-        // La rama sale del MISMO archivo que ya se lee para conectar: es un valor que el
-        // cliente declara, así que lo que se muestra en la app es lo que hay en el servidor y
-        // no una copia que se puede desincronizar.
-        $rama = isset($cfg[$claveRama]) ? (string) $cfg[$claveRama] : null;
-        $sitios[] = ['ruta' => $dir, 'base' => $cfg['db_name'], 'rama' => $rama, 'cfg' => $cfg];
+    // Clientes que no cuelgan directamente de $rutaBase (por ejemplo /home/ubuntu/amayra): el
+    // glob es de UN nivel y no los ve. Las manda la app, que las tiene cargadas en la ficha
+    // del sitio. Sin esto su rama queda en «sin dato» aunque el config_site.php la declare, y
+    // —lo grave— el SQL masivo los saltea sin decir nada.
+    foreach ((array) $rutasExtra as $ruta) {
+        $ruta = (string) $ruta;
+        $clave = rtrim($ruta, '/');
+        if ($clave === '' || isset($vistas[$clave]) || !is_dir($ruta)) continue;
+        // Se reporta TAL CUAL la mandó la app: el listado cruza el inventario con
+        // `rutaFullglass` por igualdad exacta, así que normalizarla acá rompería el cruce.
+        $sitios[] = inspeccionarSitio($ruta, $claveRama);
+        $vistas[$clave] = true;
     }
     return $sitios;
+}
+
+/**
+ * Lee el `config_site.php` de UNA carpeta de cliente.
+ *
+ * Sale aparte de `descubrirSitios()` porque ahora hay dos formas de llegar a una carpeta —el
+ * barrido y las rutas que manda la app— y tienen que mirarla igual: si cada una leyera el
+ * config por su cuenta, un cliente podría aparecer con la rama en una y sin ella en la otra.
+ *
+ * El `include` corre dentro de una función para que las variables del config del cliente no
+ * pisen nada del worker. Solo se guarda lo necesario para conectar; nada de eso se reporta.
+ * @param string $dir Carpeta del cliente.
+ * @param string $claveRama Clave donde el cliente declara su rama.
+ * @return array<string,mixed> El sitio con `ruta`, `base`, `rama` y `cfg`, o con `problema`.
+ */
+function inspeccionarSitio($dir, $claveRama)
+{
+    $archivo = rtrim($dir, '/') . '/configs/config_site.php';
+    if (!is_readable($archivo)) {
+        return ['ruta' => $dir, 'problema' => 'no se encontró configs/config_site.php'];
+    }
+    $cfg = (static function () use ($archivo) {
+        $arrayConfig = null;
+        include $archivo;
+        return is_array($arrayConfig ?? null) ? $arrayConfig : null;
+    })();
+
+    if (!$cfg || empty($cfg['db_name'])) {
+        return ['ruta' => $dir, 'problema' => 'config_site.php no define $arrayConfig'];
+    }
+    // La rama sale del MISMO archivo que ya se lee para conectar: es un valor que el cliente
+    // declara, así que lo que se muestra en la app es lo que hay en el servidor y no una copia
+    // que se puede desincronizar.
+    $rama = isset($cfg[$claveRama]) ? (string) $cfg[$claveRama] : null;
+    return ['ruta' => $dir, 'base' => $cfg['db_name'], 'rama' => $rama, 'cfg' => $cfg];
 }
 
 /**
@@ -171,8 +203,11 @@ function correrSql($sitio, $sql)
  */
 function ejecutarSql($t)
 {
-    global $rutaSitios, $claveRama;
-    $sitios = descubrirSitios($rutaSitios, $claveRama);
+    global $rutaSitios, $claveRama, $rutasExtra;
+    // Las rutas extra entran TAMBIÉN acá y no solo en el inventario: si no, una actualización
+    // masiva saltearía a los clientes que no cuelgan de $rutaSitios sin que nadie se entere,
+    // que es exactamente lo que este worker vino a dejar de hacer.
+    $sitios = descubrirSitios($rutaSitios, $claveRama, $rutasExtra);
     // Los que la app no pudo leer no se tocan, pero se reportan: un sitio que no se actualiza
     // en silencio es el peor resultado posible.
     $validos = array_values(array_filter($sitios, function ($s) { return isset($s['cfg']); }));
@@ -382,6 +417,11 @@ if (($conf['data']['tieneFullglass'] ?? false) !== true) exit(0);
 if (autoactualizar(isset($conf['data']['workerHash']) ? $conf['data']['workerHash'] : null)) exit(0);
 $rutaSitios = isset($conf['data']['rutaSitios']) ? $conf['data']['rutaSitios'] : '/home';
 $claveRama = isset($conf['data']['claveRama']) ? $conf['data']['claveRama'] : 'branch';
+// Clientes que no cuelgan de $rutaSitios y que el barrido de un nivel no encuentra. Los sabe
+// la app (están en la ficha del sitio), no este servidor. Default vacío: un worker nuevo
+// contra una app vieja que todavía no manda el campo se comporta como antes.
+$rutasExtra = isset($conf['data']['rutasExtra']) && is_array($conf['data']['rutasExtra'])
+    ? $conf['data']['rutasExtra'] : array();
 
 // Va DESPUÉS de la autoactualización —primero que este worker sea el correcto— y ANTES de
 // pedir trabajos, para que un trabajo de rama encuentre el script ya en su lugar aunque sea
@@ -402,7 +442,7 @@ if (!$res['data']) {
     // la columna de rama. Va acá y no en cada corrida con trabajo para no recorrer el disco
     // dos veces seguidas.
     $ruta = $rutaSitios;
-    $sitios = descubrirSitios($ruta, $claveRama);
+    $sitios = descubrirSitios($ruta, $claveRama, $rutasExtra);
     api('POST', 'agente/sitios', ['sitios' => array_map(
         function ($s) {
             return ['ruta' => $s['ruta'], 'base' => isset($s['base']) ? $s['base'] : null,
@@ -416,6 +456,7 @@ if (!$res['data']) {
     // cuando la app dice que no hay bases.
     $conProblema = count(array_filter($sitios, function ($s) { return isset($s['problema']); }));
     echo 'sin trabajos; inventario de ' . $ruta . ': ' . count($sitios) . ' sitio(s)'
+        . ($rutasExtra ? ' (+' . count($rutasExtra) . ' fuera del barrido)' : '')
         . ($conProblema ? ", $conProblema sin config legible" : '') . "\n";
     exit(0);
 }

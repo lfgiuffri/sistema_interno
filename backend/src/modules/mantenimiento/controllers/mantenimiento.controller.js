@@ -586,6 +586,10 @@ export const agenteConfig = async (req, res) => {
         rutaSitios: servidor.rutaSitios,
         // Dónde leer la rama dentro del config_site.php de cada cliente.
         claveRama: servidor.claveRama,
+        // Clientes que NO cuelgan directamente de `rutaSitios`: el barrido de un nivel del
+        // worker no los ve, y sin esto quedan fuera del inventario (columna rama en «sin
+        // dato» para siempre) y fuera del SQL masivo, que es lo grave.
+        rutasExtra: await trabajos.rutasFueraDelBarrido(req.models, servidor),
         // Con esto el agente compara contra su propia copia y se actualiza solo si quedó vieja.
         workerHash: hashScriptAgente('fullglass-worker.php'),
         // El script que cambia de rama también lo distribuye la app: el worker lo deja en esta

@@ -474,6 +474,51 @@ export const reportarResultado = async (models, servidor, trabajoId, datos) => {
 };
 
 /**
+ * Rutas de clientes que el barrido del agente NO va a encontrar solo.
+ *
+ * El worker arma el inventario con un `glob` de UN nivel bajo `rutaSitios` (`/home/*`), que es
+ * la convención de estos servidores. Un cliente que vive más abajo —`/home/ubuntu/amayra`—
+ * queda afuera del barrido, y eso rompe DOS cosas, una visible y otra no:
+ *
+ *  1. La **columna rama** del listado cruza el inventario con `rutaFullglass` por igualdad
+ *     exacta, así que ese sitio muestra «sin dato» para siempre. Detectar la rama desde la
+ *     pantalla parece funcionar —el trabajo recibe la ruta explícita y el script la escribe—
+ *     pero el resultado no vuelve al inventario, así que el cartel no cambia nunca y se queda
+ *     invitando a detectar algo que ya está hecho.
+ *  2. El **SQL masivo**, que recorre la misma función: a esos clientes no los actualiza. En
+ *     silencio, que es el peor resultado posible para esta operación.
+ *
+ * El barrido se queda como está —es lo que DESCUBRE clientes que nadie cargó— y se le suman
+ * las rutas que la app ya conoce porque están en la ficha del sitio. Van solo las que el
+ * barrido se pierde: repetirle en cada corrida las que ya encuentra sería ruido.
+ * @param {object} models - Modelos de la app.
+ * @param {object} servidor - Servidor del agente.
+ * @returns {Promise<string[]>} Rutas absolutas, sin repetir.
+ */
+export const rutasFueraDelBarrido = async (models, servidor) => {
+    const { SitioWeb } = models;
+    if (!SitioWeb || !servidor?.tieneFullglass) return [];
+
+    const base = String(servidor.rutaSitios || '/home').replace(/\/+$/, '');
+    const sitios = await SitioWeb.findAll({
+        where: { servidorId: servidor.id, usaFullglass: true, rutaFullglass: { [Op.ne]: null } },
+        attributes: ['rutaFullglass'],
+        raw: true,
+    });
+
+    // Se compara la carpeta PADRE contra `rutaSitios`: si coincide, el glob ya lo encuentra.
+    // La ruta se manda TAL CUAL está cargada (sin normalizar la barra final) porque el cruce
+    // del listado es por igualdad exacta — normalizarla acá rompería justo lo que viene a arreglar.
+    const fuera = sitios
+        .map(s => String(s.rutaFullglass || ''))
+        .filter((r) => {
+            const limpia = r.replace(/\/+$/, '');
+            return limpia.startsWith('/') && limpia.slice(0, limpia.lastIndexOf('/')) !== base;
+        });
+    return [...new Set(fuera)];
+};
+
+/**
  * Guarda el inventario de sitios que reporta el agente (reemplaza el anterior).
  *
  * Se reemplaza entero y no se hace merge: un sitio que ya no está tiene que desaparecer, si no

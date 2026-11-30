@@ -467,6 +467,36 @@ Probado de punta a punta contra la API: un agente viejo se pone al día en una c
 el `.bak`), uno al día no toca nada, y con una versión **rota** publicada el agente la rechaza,
 sigue reportando métricas y no deja archivos sueltos.
 
+### Clientes que no cuelgan de `rutaSitios`
+
+El worker arma el inventario con un `glob` de **UN nivel** bajo `rutaSitios` (`/home/*`), que es
+la convención de estos servidores. Un cliente que vive más abajo —`/home/ubuntu/amayra`— queda
+afuera del barrido, y eso rompe dos cosas, una visible y otra no:
+
+1. La **columna rama** del listado cruza el inventario con `rutaFullglass` por igualdad exacta,
+   así que ese sitio muestra «sin dato · detectar» para siempre. Y detectar **parece** funcionar:
+   el trabajo recibe la ruta explícita, el script lee el `config_site.php` y contesta «la key
+   `branch` ya dice main». Pero ese resultado no vuelve al inventario, así que el cartel no
+   cambia nunca y queda invitando a detectar algo que ya está hecho.
+2. El **SQL masivo**, que recorre la misma función: a esos clientes no los actualiza. En
+   silencio, que es justo lo que este módulo vino a dejar de hacer.
+
+La solución NO es barrer más hondo —cuántos niveles sería siempre un número inventado, y el
+barrido es lo que DESCUBRE clientes que nadie cargó—, sino que **la app le mande las rutas que
+ya conoce**: están en el `rutaFullglass` de cada sitio. Viajan en `GET /agente/config` como
+`rutasExtra` y el worker las inspecciona una por una además del glob, con la misma función
+(`inspeccionarSitio`), para que un cliente no pueda aparecer con la rama por un camino y sin
+ella por el otro. Van solo las que el barrido se pierde —se compara la carpeta padre contra
+`rutaSitios`—: repetirle en cada corrida las que ya encuentra sería ruido.
+
+⚠️ La ruta se manda **tal cual está cargada**, sin normalizarle la barra final, porque el cruce
+del listado es por igualdad exacta — normalizarla rompería justo lo que viene a arreglar. El
+worker deduplica contra el glob ignorando esa barra, así que tenerla cargada de las dos formas
+no duplica la fila.
+
+⚠️ `rutasExtra` tiene default vacío en el worker: uno nuevo contra una app vieja que todavía no
+manda el campo se comporta como antes en lugar de romperse.
+
 ### El canario: por qué el SQL no se aplica a todo de una
 
 `ALTER TABLE` **no se puede deshacer** — MySQL hace commit implícito en DDL—, así que «lo

@@ -390,6 +390,33 @@ test.describe('M24: FullGlass — SQL masivo y deploy', () => {
     expect(data.scriptRamaRuta).toBe('/usr/local/bin/fullglass-cambiar-rama.sh');
   });
 
+  test('M24.18 - la config le pasa al agente los clientes que su barrido no encuentra', async ({ adminApi }) => {
+    // El worker arma el inventario con un glob de UN nivel bajo `rutaSitios` (/home/*). Un
+    // cliente más abajo —/home/ubuntu/amayra— queda afuera, y eso rompe dos cosas: su rama
+    // muestra «sin dato» para siempre (el listado cruza por la carpeta exacta) y, lo grave,
+    // el SQL masivo lo saltea en silencio. La app sí sabe dónde está, así que se lo manda.
+    const sitios: number[] = [];
+    for (const ruta of ['/home/e2e-plano', '/home/ubuntu/e2e-hondo']) {
+      const res = await adminApi.post(APP_ENDPOINTS.sitios, {
+        data: {
+          ...makeNombre('Sitio FG'),
+          url: `https://e2e-${Date.now()}-${sitios.length}.test`,
+          servidorId, usaFullglass: true, rutaFullglass: ruta,
+        },
+      });
+      const body = await expectSuccess(res, 201);
+      sitios.push(body.data.id);
+      cleanup.push(`${APP_ENDPOINTS.sitios}/${body.data.id}`);
+    }
+
+    const { data } = await expectSuccess(await agente.get('agente/config'), 200);
+    expect(Array.isArray(data.rutasExtra)).toBe(true);
+    // El hondo va; el que cuelga directo de /home no, porque el glob ya lo encuentra y
+    // repetírselo en cada corrida sería ruido.
+    expect(data.rutasExtra).toContain('/home/ubuntu/e2e-hondo');
+    expect(data.rutasExtra).not.toContain('/home/e2e-plano');
+  });
+
   test('M24.10 - las cuatro capabilities: el fixture no puede ni configurar ni ejecutar', async ({ authedApi }) => {
     await expectError(await authedApi.post('mantenimiento/trabajos', {
       data: { tipo: 'sql', servidorIds: [servidorId], sql: 'SELECT 1;' },
