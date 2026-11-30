@@ -241,6 +241,25 @@ Un ping común confundiría los dos primeros: por eso se busca el marcador y no 
 
 **Sitios de terceros:** si el sitio no es nuestro (no tiene el marcador), se destilda *«Es un sitio nuestro»* (`verificaMarcador = false`) y entonces alcanza con un 2xx. Sin eso quedaría en `sin_marcador` para siempre y el aviso perdería sentido.
 
+### Cuando el que contesta es un WAF
+
+Un sitio detrás de **Cloudflare** puede devolver **403 con un desafío** (*Managed Challenge*,
+la pantalla «Just a moment…») en vez de servir la página. Se dispara por el puntaje de bot del
+pedido, y salir desde una **IP de datacenter** —la del VPS donde corre esto— ya alcanza. Desde
+una notebook el sitio abre perfecto, así que el 403 parece inexplicable.
+
+**No se arregla de nuestro lado.** Un desafío exige ejecutar JavaScript y aceptar cookies: no
+hay User-Agent ni header que lo pase, y montar un navegador headless para un chequeo cada 5
+minutos es desproporcionado. La solución es **permitir la IP del monitor en el WAF de ESE
+sitio** (Cloudflare → Security → WAF → Tools → IP Access Rules → *Allow*).
+
+Por eso `motivoDeFallo()` lee el header **`cf-mitigated`** y lo traduce en vez de mostrar un
+`403` pelado, que manda a buscar un bloqueo que no existe. Distingue `challenge` de `block`
+—son problemas distintos— y, sin ese header, un 403/503 con `server: cloudflare` al menos dice
+dónde mirar primero. Se lee del header y no del cuerpo: es el dato explícito y no obliga a
+descargar una página que no vamos a mirar. Un **404** de Cloudflare no se toca: ese sí viene
+del origen.
+
 **La alerta espera al segundo fallo seguido** (`MANTENIMIENTO_FALLOS_PARA_ALERTA`, default 2 = 10 minutos): un microcorte de red no despierta a nadie. La recuperación, en cambio, avisa enseguida.
 
 ## Dominio y certificado

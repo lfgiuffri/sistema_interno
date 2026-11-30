@@ -35,6 +35,45 @@ export const tieneMarcador = (html, marcadorId = MARCADOR_ID_DEFAULT) => {
 };
 
 /**
+ * Por qué falló una respuesta que no es 2xx.
+ *
+ * El código solo no alcanza cuando hay un WAF en el medio. Un 403 de Cloudflare pidiendo un
+ * desafío se lee igual que un bloqueo, y manda a buscar algo que no existe —¿la IP?, ¿el
+ * User-Agent?, ¿una ruta protegida?— cuando el sitio está perfectamente sano: lo que falta es
+ * permitir la IP del monitor en SU Cloudflare. Pasa seguido porque el desafío se dispara por
+ * el puntaje de bot del pedido, y salir desde una IP de datacenter (la del VPS) ya basta.
+ *
+ * Importa distinguirlo porque **ningún cambio de nuestro lado lo arregla**: un Managed
+ * Challenge exige ejecutar JavaScript y aceptar cookies, así que no hay User-Agent ni header
+ * que lo pase. Decirlo en el motivo ahorra la media hora de probar combinaciones.
+ *
+ * Cloudflare lo declara en `cf-mitigated`, así que se lee de ahí y no del cuerpo: es el dato
+ * explícito y no cuesta descargar una página que no vamos a mirar.
+ * @param {Response} res - Respuesta del fetch (status fuera de 2xx).
+ * @returns {string} Motivo para mostrar, dentro de los 200 caracteres que guarda la columna.
+ */
+const motivoDeFallo = (res) => {
+    const base = `El servidor respondió ${res.status}`;
+    const cf = String(res.headers.get('cf-mitigated') || '').trim().toLowerCase();
+
+    if (cf.includes('challenge')) {
+        return `${base}: Cloudflare pide un desafío. El sitio está vivo — hay que permitir la IP `
+            + 'del monitor en su WAF. Ningún chequeo HTTP puede resolver un desafío.';
+    }
+    if (cf === 'block') {
+        return `${base}: Cloudflare bloqueó el pedido con una regla del WAF. Hay que permitir ahí `
+            + 'la IP del monitor.';
+    }
+    // Sin `cf-mitigated` no afirmamos cuál es la causa, pero sí dónde mirar: con Cloudflare
+    // adelante, un 403 o un 503 casi nunca los decide el servidor de origen.
+    const server = String(res.headers.get('server') || '').toLowerCase();
+    if (server.includes('cloudflare') && (res.status === 403 || res.status === 503)) {
+        return `${base}. Hay Cloudflare adelante: revisá el WAF del sitio antes que el servidor.`;
+    }
+    return base;
+};
+
+/**
  * Lee el vencimiento del certificado TLS abriendo un handshake (no descarga la página).
  * @param {string} host - Hostname.
  * @param {number} [puerto] - Puerto TLS.
@@ -97,7 +136,7 @@ export const chequearSitio = async (url, verificaMarcador = true, marcadorId = M
         httpStatus = res.status;
 
         if (!res.ok) {
-            motivo = `El servidor respondió ${res.status}`;
+            motivo = motivoDeFallo(res);
         } else if (!verificaMarcador) {
             estado = 'online'; // alcanza con que responda: no es un sitio nuestro
         } else {
