@@ -15,43 +15,45 @@ Así que **no hace falta acceso al servidor para usarlo**:
 | Necesitás | No necesitás |
 |-----------|--------------|
 | Una computadora con **Node.js 20.12 o posterior** | Acceso por SSH o consola al VPS |
-| La carpeta `mcp/` (ver abajo cómo conseguirla) | La base de datos, ni levantar el backend |
+| Llegar a la URL del sistema | La base de datos, ni levantar el backend |
 | **Claude Code** o **Claude Desktop** | El resto del repositorio |
 | Tu usuario y contraseña del Sistema Interno | Permisos de administrador |
-| Llegar a `https://sys.positivemedia.com.ar` desde tu red | Que te instalen nada en el servidor |
+| Nada más: el cliente lo reparte la app | Que te instalen nada en el servidor |
 
-Lo único que no se puede evitar es abrir **una terminal en tu propia máquina, una vez**, para
-correr tres comandos. Un servidor MCP de tipo *stdio* es un programa que Claude ejecuta
-localmente: no hay forma de darlo de alta desde la interfaz. (La alternativa que sí la
+Lo único que no se puede evitar es abrir **una terminal en tu propia máquina, una vez**. Un
+servidor MCP de tipo *stdio* es un programa que Claude ejecuta localmente: no hay forma de
+darlo de alta desde la interfaz. (La alternativa que sí la
 evitaría —un endpoint HTTP con OAuth en el backend— se evaluó y se descartó; el motivo está
 en `docs/mcp.md`, dentro del repositorio.)
 
-### Si sos del equipo y no tenés el repositorio
+### Instalación en un comando
 
-Necesitás la carpeta `mcp/`, nada más. Dos maneras:
-
-**a) Clonando el repositorio**, si tenés acceso:
+**La app reparte su propio cliente**, así que no hace falta el repositorio ni que nadie te
+mande nada:
 
 ```bash
-git clone <url-del-repo> sistema-interno
+curl -fsSL https://sys.positivemedia.com.ar/api/mcp/instalar.sh -o instalar.sh
+bash instalar.sh
+```
+
+Te pide tu usuario y contraseña del Sistema Interno (y el código MFA si lo tenés) y hace todo
+el resto: descarga el cliente, verifica que llegó entero, instala, deja la configuración
+apuntando a la API correcta, guarda tu sesión y lo registra en Claude. Es idempotente —
+correrlo de nuevo actualiza la instalación sin perder nada.
+
+Por defecto instala en `~/sistema-interno-mcp`. Para otro lado: `bash instalar.sh /otra/ruta`.
+
+> Se descarga primero y se corre después, en vez de `curl … | bash`, para que puedas leer el
+> script antes de ejecutarlo. Son 130 líneas.
+
+### Si tenés el repositorio
+
+```bash
 cd sistema-interno/mcp
+npm install
+npm run login
+npm run conectar
 ```
-
-**b) Pidiendo el paquete.** Quien tenga el repo corre:
-
-```bash
-cd mcp && npm pack
-# genera sistema-interno-mcp-1.0.0.tgz (~55 KB)
-```
-
-y te pasa ese archivo. Vos lo descomprimís y entrás:
-
-```bash
-tar -xzf sistema-interno-mcp-1.0.0.tgz
-cd package
-```
-
-En los dos casos seguís con los tres comandos de acá abajo.
 
 ### Cada uno entra con SU usuario
 
@@ -62,27 +64,13 @@ de otra persona, todo lo que hagas queda registrado a nombre de ella.
 Si te falta una herramienta que esperabas, no es un problema del MCP: preguntale a `Claude` por
 `sistema_contexto` y te va a decir exactamente qué capability te falta para pedirla.
 
-## Puesta en marcha
-
-Tres comandos, ninguna ruta, ninguna variable:
-
-```bash
-cd mcp
-npm install
-npm run login      # crea mcp/.env (te pregunta contra qué API) e inicia tu sesión
-npm run conectar   # lo registra en Claude Code  (o: npm run conectar:desktop)
-```
-
-Y listo. Abrí o reiniciá Claude Code y escribí `/mcp` para verlo conectado.
-
-`npm run login` pide usuario y contraseña (y el código MFA si tu cuenta lo tiene) y guarda un
-refresh token en `~/.config/sistema-interno-mcp/credenciales.json` con permisos `0600`. La
-contraseña no se guarda en ningún lado.
+## Comandos del día a día
 
 ```bash
 npm run estado        # ¿la sesión sigue válida? ¿con qué usuario y rol? ¿contra qué API?
 npm run herramientas  # qué herramientas vas a ver en Claude
 npm run salir         # borrar las credenciales
+npm run login         # volver a iniciar sesión
 ```
 
 ### Cambiar de API

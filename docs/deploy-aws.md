@@ -244,6 +244,12 @@ cd ~/sistema-interno/backend
 npm ci                           # incluye devDependencies: Babel compila el build
 ```
 
+> ⚠️ **Cloná el repo COMPLETO, no solo `backend/`.** La app reparte el cliente MCP desde
+> `/api/mcp/*` y para eso necesita la carpeta `mcp/` del repositorio (ver `docs/mcp.md`). Si
+> falta, esas rutas responden 503 explicándolo; el resto del sistema anda igual. También hace
+> falta `tar` de GNU, que viene de fábrica en Ubuntu.
+
+
 Todo vive en el home del usuario `ubuntu` (`/home/ubuntu/sistema-interno`), que es el mismo
 usuario que corre el servicio: no hace falta `sudo` para clonar, ni `chown` después, ni andar
 peleando permisos en cada deploy.

@@ -18,7 +18,7 @@ import { spawnSync } from 'child_process';
 import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'fs';
 import { homedir, platform } from 'os';
 import { dirname, join } from 'path';
-import { API_URL, DIR_PAQUETE } from './config.js';
+import { API_URL, ARCHIVO_CREDENCIALES, DIR_PAQUETE } from './config.js';
 
 /** Nombre con el que queda registrado. */
 const NOMBRE = 'sistema-interno';
@@ -73,7 +73,7 @@ const conectarDesktop = () => {
 
     console.log(`\nListo. ${otros.length ? `Se conservaron los otros servidores (${otros.join(', ')}).` : ''}`);
     console.log('\nCERRÁ Y VOLVÉ A ABRIR Claude Desktop (no alcanza con cerrar la ventana).');
-    console.log('Si todavía no iniciaste sesión: npm run login');
+    if (!existsSync(ARCHIVO_CREDENCIALES)) console.log('Falta iniciar sesión: npm run login');
 };
 
 /**
@@ -124,7 +124,7 @@ const main = () => {
 
     console.log(alta.salida.trim() || `Listo: "${NOMBRE}" quedó registrado.`);
     console.log('\nAbrí (o reiniciá) Claude Code y escribí /mcp para verlo conectado.');
-    console.log('Si todavía no iniciaste sesión: npm run login');
+    if (!existsSync(ARCHIVO_CREDENCIALES)) console.log('Falta iniciar sesión: npm run login');
 };
 
 main();

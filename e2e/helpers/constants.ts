@@ -63,6 +63,7 @@ export const APP_ENDPOINTS = {
   portal: 'portal',
   facturaciones: 'abonos/facturaciones',
   appConfig: 'app-config',
+  mcp: 'mcp',
   dashboard: 'dashboard',
   estadisticas: 'dashboard/estadisticas',
   documentacion: 'documentacion',

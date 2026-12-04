@@ -914,8 +914,20 @@ Claude. Doc completa en `docs/mcp.md`.
   la API por HTTPS. No hace falta acceso al VPS para usarlo — alcanza con Node **20.12+**, la
   carpeta `mcp/` (autocontenida: solo nativos + el SDK), un cliente y una cuenta del sistema.
   Es consecuencia del diseño: el MCP actúa como una persona, así que no puede ser un servicio
-  central con una sola identidad. Para repartirlo a alguien sin el repo: `npm pack` (~55 KB;
-  `files` acota el tarball y deja afuera el `.env` y las credenciales).
+  central con una sola identidad.
+- **La app REPARTE su propio cliente** (`services/mcp/`, 2026-12-04), igual que ya hace con el
+  agente: `GET /mcp/instalar.sh` y `GET /mcp/version` son **públicos** —quien corre el
+  instalador todavía no tiene token, el script mismo se lo va a pedir, así que exigirlo sería
+  circular— y `GET /mcp/paquete.tgz` exige **sesión sin capability** (como `/me`): el catálogo
+  describe cómo opera la empresa y eso no va abierto a internet. Dos líneas y la persona queda
+  andando. El `.tgz` se arma A DEMANDA y se cachea por mtime: un paso de deploy que alguien se
+  olvida deja el paquete viejo sin que nadie se entere. Tests **M25**.
+  ⚠️ El prefijo **`package/`** no es cosmético: el instalador extrae con `--strip-components=1`
+  (convención de npm) y sin prefijo eso se come el `package.json`. El servicio VERIFICA el
+  `tar -tzf` antes de servir, porque un `tar` sin `--transform` (macOS) devuelve 0 igual.
+  ⚠️ El servidor necesita el **repo completo**, no solo `backend/`: `ubicarPaquete()` prueba
+  varias rutas relativas porque en producción el backend corre compilado desde `build/`.
+  Si no la encuentra, las rutas dan 503 diciéndolo.
   `npm run conectar:desktop` registra en Claude Desktop respetando los otros servidores y
   dejando un `.bak` — editar ese JSON a mano es el paso que más fácil sale mal.
   ⚠️ **`process.loadEnvFile` existe desde Node 20.12**, no desde la 20.0: en una anterior el

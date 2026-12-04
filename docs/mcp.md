@@ -20,18 +20,49 @@ cuenta y su rol. Si fuera un servicio central habría UNA identidad para todos y
 capability no tendría sentido. Como es local y por usuario, cada quien ve exactamente lo que
 vería entrando por la pantalla.
 
-### Cómo lo consigue alguien que no tiene el repo
+### La app reparte su propio cliente
 
 `mcp/` es **autocontenido**: solo usa módulos nativos de Node y el SDK de MCP. No importa nada
-del backend ni del frontend. Por eso se puede empaquetar y mandar:
+del backend ni del frontend. Eso permitió lo mismo que ya se hace con el agente de monitoreo
+(`/api/agente/*`): que la app distribuya su propio cliente y nadie tenga que subir nada a mano.
 
-```bash
-cd mcp && npm pack     # sistema-interno-mcp-1.0.0.tgz, ~55 KB, 21 archivos
+```
+GET /api/mcp/instalar.sh   público    el instalador, con la URL de la API ya inyectada
+GET /api/mcp/version       público    versión, tamaño y sha256 del paquete
+GET /api/mcp/paquete.tgz   con sesión el cliente empaquetado (~57 KB)
 ```
 
-`files` en el `package.json` acota el tarball a `src/`, `.env.example` y el README — sin
-`node_modules` y, sobre todo, **sin el `.env` ni las credenciales de nadie**. Del otro lado se
-descomprime y se corren los mismos tres comandos.
+Quien lo necesita corre dos líneas y queda andando — el instalador pide usuario y contraseña,
+descarga, verifica, instala, escribe el `.env`, guarda la sesión y registra el MCP en Claude.
+
+**Por qué ese corte de permisos.** El instalador es público porque quien lo corre todavía no
+tiene token: *el script mismo es el que se lo va a pedir*, así que exigirlo sería circular. Y
+no lleva secretos, es lógica y una URL — idéntico razonamiento al del instalador del agente.
+El paquete sí exige sesión (cualquier usuario, **sin capability**, como `/me`): no es que el
+código sea secreto, es que el catálogo describe en detalle cómo opera la empresa —qué es un
+canario, cómo se factura, qué toca FullGlass— y eso no tiene por qué estar abierto a internet.
+
+**El `.tgz` se arma a demanda y se cachea**, en vez de generarlo en el deploy. Un paso de
+deploy que alguien se puede olvidar deja el paquete viejo sin que nadie se entere, que es el
+peor modo de falla; así se rehace solo cuando cambia el fuente (se compara la fecha de
+modificación). Usa el `tar` del sistema y no una librería: está en cualquier Linux y evita una
+dependencia nueva en el backend para algo que corre una vez cada muchos días.
+
+⚠️ **El prefijo `package/` no es cosmético.** `npm pack` lo pone y el instalador extrae con
+`--strip-components=1`, que es la convención. Sin el prefijo, ese `--strip` se come el
+`package.json` y deja una instalación que no arranca — pasó al construirlo. Por eso el servicio
+**verifica el resultado** (`tar -tzf` tiene que contener `package/package.json`) antes de
+servirlo: un `tar` sin soporte de `--transform`, como el de macOS, devuelve 0 igual y arma el
+archivo mal. Mejor fallar en el servidor, donde se entiende, que en la máquina de quien instala.
+
+⚠️ **`files` del `package.json` acota qué entra**: `src/`, `.env.example`, el README y el
+instalador. Sin `node_modules` y, sobre todo, **sin el `.env` ni las credenciales de nadie**.
+Lo verifica el test **M25.5**.
+
+⚠️ **El servidor necesita el repo COMPLETO**, no solo `backend/`: `ubicarPaquete()` busca
+`mcp/package.json` probando varias rutas relativas (en producción el backend corre compilado
+desde `build/`, así que la distancia hasta la raíz no es la misma que en desarrollo). Si no la
+encuentra, las tres rutas responden 503 diciendo exactamente eso.
 
 ### Lo que no se puede evitar
 

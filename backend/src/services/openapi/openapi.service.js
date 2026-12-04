@@ -53,6 +53,7 @@ export const buildOpenApiSpec = () => ({
         { name: 'Usuarios', description: 'ABM de usuarios del sistema' },
         { name: 'Roles', description: 'Roles y capabilities (permisos granulares)' },
         { name: 'Me', description: 'Contexto de sesión (usuario, módulos, capabilities)' },
+        { name: 'MCP', description: 'Distribución del cliente MCP: la app reparte su propio cliente, como hace con el agente' },
         { name: 'Settings', description: 'Preferencias y configuración' },
         { name: 'Webhooks', description: 'Webhooks salientes firmados' },
         { name: 'Catálogos', description: 'Áreas, clientes, servicios y formas de facturación' },
@@ -76,6 +77,9 @@ export const buildOpenApiSpec = () => ({
         '/auth/mfa/activate': { post: op('Activar MFA verificando un código TOTP', 'Auth', auth) },
         '/auth/mfa/disable': { post: op('Desactivar MFA (requiere contraseña)', 'Auth', auth) },
         '/me': { get: op('Contexto de sesión: usuario + módulos + capabilities', 'Me', auth) },
+        '/mcp/instalar.sh': { get: op('Instalador del cliente MCP, en bash. PÚBLICO: quien lo corre todavía no tiene token y el script es el que se lo va a pedir. Se le inyecta la URL de la API al servirlo', 'MCP') },
+        '/mcp/version': { get: op('Versión, tamaño y sha256 del paquete del cliente MCP. Público: lo usa el instalador para verificar la descarga', 'MCP') },
+        '/mcp/paquete.tgz': { get: op('El cliente MCP empaquetado (.tgz con prefijo `package/`). Requiere SESIÓN pero ninguna capability: es una herramienta de trabajo, como /me. No es público porque el catálogo describe en detalle cómo opera la empresa', 'MCP', auth) },
         '/users': {
             get: op('Listar usuarios (paginado, búsqueda)', 'Usuarios', auth),
             post: op('Crear usuario', 'Usuarios', auth)
