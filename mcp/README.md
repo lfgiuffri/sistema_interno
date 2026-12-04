@@ -1,12 +1,8 @@
 # Sistema Interno — Servidor MCP
 
-Trabajar con el Sistema Interno desde Claude: consultar clientes, abonos, proyectos, tareas,
-documentación, incidencias, servidores, sitios, empleados y sueldos, y hacer las escrituras
-cotidianas.
+Trabajar con el Sistema Interno desde Claude.
 
-**Las herramientas que ves son las que tu rol permite.** Sin `abonos:read` no existe ninguna
-herramienta de abonos en la sesión. El diseño y sus porqués están en
-[`docs/mcp.md`](../docs/mcp.md).
+**Las herramientas que ves son las que tu rol permite.**
 
 ## Dónde corre esto
 
