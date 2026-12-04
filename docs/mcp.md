@@ -8,6 +8,44 @@ despliega: corre en la máquina de quien lo usa.
 > rol. No existe una llave de servicio. La respuesta a «¿qué puede hacer este MCP?» es siempre
 > «exactamente lo mismo que esa persona entrando por la pantalla».
 
+## Dónde corre y quién puede instalarlo
+
+**En la máquina de cada persona, no en el servidor.** El MCP es un proceso local que Claude
+arranca y que le habla a la API por HTTPS, igual que el navegador. De ahí que **no haga falta
+acceso al VPS para usarlo**: alcanza con Node 20.12+, la carpeta `mcp/`, un cliente (Claude
+Code o Desktop) y una cuenta del sistema.
+
+Eso es deliberado y es consecuencia del diseño: el MCP **actúa como una persona**, con su
+cuenta y su rol. Si fuera un servicio central habría UNA identidad para todos y el filtro por
+capability no tendría sentido. Como es local y por usuario, cada quien ve exactamente lo que
+vería entrando por la pantalla.
+
+### Cómo lo consigue alguien que no tiene el repo
+
+`mcp/` es **autocontenido**: solo usa módulos nativos de Node y el SDK de MCP. No importa nada
+del backend ni del frontend. Por eso se puede empaquetar y mandar:
+
+```bash
+cd mcp && npm pack     # sistema-interno-mcp-1.0.0.tgz, ~55 KB, 21 archivos
+```
+
+`files` en el `package.json` acota el tarball a `src/`, `.env.example` y el README — sin
+`node_modules` y, sobre todo, **sin el `.env` ni las credenciales de nadie**. Del otro lado se
+descomprime y se corren los mismos tres comandos.
+
+### Lo que no se puede evitar
+
+Una terminal en la máquina propia, una vez. Un servidor MCP *stdio* es un programa que el
+cliente ejecuta localmente y no hay forma de darlo de alta desde la interfaz. Lo que sí se
+sacó del medio es tener que escribir rutas o variables (`npm run conectar`) y, para Claude
+Desktop, tener que editar JSON a mano (`npm run conectar:desktop`, que respeta los otros
+servidores y deja un `.bak`).
+
+⚠️ **`process.loadEnvFile` existe desde Node 20.12**, no desde la 20.0. En una versión anterior
+el `.env` se ignoraría EN SILENCIO y el MCP apuntaría al default (`localhost:3010`) con el
+archivo bien puesto al lado — una hora de diagnóstico equivocado. Por eso `config.js` corta con
+un mensaje explícito si la función no existe, y `engines` dice `>=20.12`.
+
 ## Permisos: dos capas que no son lo mismo
 
 | Capa | Dónde | Qué hace | Qué pasa si falla |

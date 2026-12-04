@@ -11,6 +11,7 @@
   "scripts": {
     "login": "node src/login.js",
     "conectar": "node src/conectar.js",
+    "conectar:desktop": "node src/conectar.js --desktop",
     "estado": "node src/login.js --estado",
     "salir": "node src/login.js --salir",
     "herramientas": "node src/index.js --listar",
@@ -20,6 +21,11 @@
     "@modelcontextprotocol/sdk": "^1.32.2"
   },
   "engines": {
-    "node": ">=20"
-  }
+    "node": ">=20.12"
+  },
+  "files": [
+    "src",
+    ".env.example",
+    "README.md"
+  ]
 }

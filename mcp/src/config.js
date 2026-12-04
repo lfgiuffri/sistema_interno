@@ -30,6 +30,15 @@ export const DIR_PAQUETE = resolve(dirname(fileURLToPath(import.meta.url)), '..'
  * DEFAULT y una variable puesta a mano manda. Así `SI_MCP_SOLO_LECTURA=1 npm run herramientas`
  * sigue funcionando sin tocar el .env.
  */
+if (typeof process.loadEnvFile !== 'function') {
+    // ⚠️ `process.loadEnvFile` existe desde Node 20.12. En una versión anterior, envolver esto
+    // en un try/catch a secas haría que el .env se ignore EN SILENCIO y el MCP apunte al
+    // default (localhost:3010) teniendo el archivo bien puesto al lado. Es el tipo de falla
+    // que se diagnostica mal durante una hora, así que corta acá y lo dice.
+    process.stderr.write(`[sistema-interno-mcp] Node ${process.version} es muy viejo: hace falta 20.12 o `
+        + 'posterior (process.loadEnvFile). Actualizá Node y volvé a intentar.\n');
+    process.exit(1);
+}
 try {
     process.loadEnvFile(join(DIR_PAQUETE, '.env'));
 } catch {

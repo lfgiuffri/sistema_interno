@@ -8,6 +8,64 @@ cotidianas.
 herramienta de abonos en la sesión. El diseño y sus porqués están en
 [`docs/mcp.md`](../docs/mcp.md).
 
+## Dónde corre esto
+
+**En tu computadora, no en el servidor.** Es la confusión más común y conviene sacarla de
+entrada: el MCP es un programita que arranca Claude en tu máquina y que le habla a la API del
+Sistema Interno por HTTPS, igual que el navegador cuando entrás al sistema.
+
+Así que **no hace falta acceso al servidor para usarlo**:
+
+| Necesitás | No necesitás |
+|-----------|--------------|
+| Una computadora con **Node.js 20.12 o posterior** | Acceso por SSH o consola al VPS |
+| La carpeta `mcp/` (ver abajo cómo conseguirla) | La base de datos, ni levantar el backend |
+| **Claude Code** o **Claude Desktop** | El resto del repositorio |
+| Tu usuario y contraseña del Sistema Interno | Permisos de administrador |
+| Llegar a `https://sys.positivemedia.com.ar` desde tu red | Que te instalen nada en el servidor |
+
+Lo único que no se puede evitar es abrir **una terminal en tu propia máquina, una vez**, para
+correr tres comandos. Un servidor MCP de tipo *stdio* es un programa que Claude ejecuta
+localmente: no hay forma de darlo de alta desde la interfaz. (La alternativa que sí la
+evitaría —un endpoint HTTP con OAuth en el backend— se evaluó y se descartó; el motivo está
+en `docs/mcp.md`, dentro del repositorio.)
+
+### Si sos del equipo y no tenés el repositorio
+
+Necesitás la carpeta `mcp/`, nada más. Dos maneras:
+
+**a) Clonando el repositorio**, si tenés acceso:
+
+```bash
+git clone <url-del-repo> sistema-interno
+cd sistema-interno/mcp
+```
+
+**b) Pidiendo el paquete.** Quien tenga el repo corre:
+
+```bash
+cd mcp && npm pack
+# genera sistema-interno-mcp-1.0.0.tgz (~55 KB)
+```
+
+y te pasa ese archivo. Vos lo descomprimís y entrás:
+
+```bash
+tar -xzf sistema-interno-mcp-1.0.0.tgz
+cd package
+```
+
+En los dos casos seguís con los tres comandos de acá abajo.
+
+### Cada uno entra con SU usuario
+
+No compartas credenciales ni el archivo de sesión. El MCP **actúa como vos**: usa tu cuenta y
+tu rol, y solo te muestra las herramientas que tus permisos habilitan. Si entrás con la cuenta
+de otra persona, todo lo que hagas queda registrado a nombre de ella.
+
+Si te falta una herramienta que esperabas, no es un problema del MCP: preguntale a `Claude` por
+`sistema_contexto` y te va a decir exactamente qué capability te falta para pedirla.
+
 ## Puesta en marcha
 
 Tres comandos, ninguna ruta, ninguna variable:
@@ -16,7 +74,7 @@ Tres comandos, ninguna ruta, ninguna variable:
 cd mcp
 npm install
 npm run login      # crea mcp/.env (te pregunta contra qué API) e inicia tu sesión
-npm run conectar   # lo registra en Claude Code
+npm run conectar   # lo registra en Claude Code  (o: npm run conectar:desktop)
 ```
 
 Y listo. Abrí o reiniciá Claude Code y escribí `/mcp` para verlo conectado.
@@ -60,7 +118,19 @@ Dos detalles de ese comando:
 El comando a ejecutar **sí o sí** hay que dárselo: es cómo `claude mcp add` sabe qué arrancar.
 Lo que se puede evitar es que lo escriba una persona, y de eso se encarga `npm run conectar`.
 
-Para Claude Desktop, en `claude_desktop_config.json` (también sin `env`):
+### Claude Desktop
+
+Si usás la app de escritorio en vez de Claude Code, el tercer comando es otro:
+
+```bash
+npm run conectar:desktop
+```
+
+Escribe `claude_desktop_config.json` por vos: respeta los servidores que ya tengas
+configurados (agrega una clave, no reemplaza el archivo) y deja un `.bak` del anterior.
+Después **cerrá y volvé a abrir Claude Desktop** — no alcanza con cerrar la ventana.
+
+Si preferís editarlo a mano, es esto (también sin `env`):
 
 ```json
 {
@@ -158,6 +228,9 @@ Para apagarlas del todo sin apagar el resto de las escrituras: `SI_MCP_SIN_PELIG
 | «No hay sesión guardada» | Falta `npm run login`, o `SI_MCP_CONFIG_DIR` apunta a otro lado |
 | Apunta a la API equivocada | Mirá `npm run estado`: dice qué `.env` leyó y con qué URL quedó |
 | «Falta `mcp/.env`» al conectar | Corré `npm run login` primero: es el que lo crea |
+| «Node … es muy viejo» | Hace falta Node 20.12 o posterior. Actualizalo desde [nodejs.org](https://nodejs.org) |
+| `npm run conectar` dice que no encuentra `claude` | No tenés Claude Code instalado. Si usás la app de escritorio, es `npm run conectar:desktop` |
+| En Claude Desktop no aparece después de conectarlo | Hay que cerrar la app entera y volver a abrirla, no solo la ventana |
 | «La sesión guardada venció» | Pasaron más de 7 días sin usarlo. `npm run login` otra vez |
 | «La API devolvió algo que no es JSON» | `SI_API_URL` mal puesta (falta `/api`) o el backend está caído |
 | No aparece una herramienta que esperabas | Usá `sistema_contexto` desde Claude: dice qué capability te falta |

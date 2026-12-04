@@ -910,6 +910,17 @@ Claude. Doc completa en `docs/mcp.md`.
   frentes de auth, la app y el portal), el access token dura 15 min —así que un header fijo en
   la config del cliente no serviría— y las credenciales no salen de la máquina. El costo es
   que no se puede usar desde claude.ai; si hiciera falta, el catálogo y el filtro se reusan.
+- **Corre en la máquina de CADA PERSONA, no en el servidor**: es un proceso local que habla con
+  la API por HTTPS. No hace falta acceso al VPS para usarlo — alcanza con Node **20.12+**, la
+  carpeta `mcp/` (autocontenida: solo nativos + el SDK), un cliente y una cuenta del sistema.
+  Es consecuencia del diseño: el MCP actúa como una persona, así que no puede ser un servicio
+  central con una sola identidad. Para repartirlo a alguien sin el repo: `npm pack` (~55 KB;
+  `files` acota el tarball y deja afuera el `.env` y las credenciales).
+  `npm run conectar:desktop` registra en Claude Desktop respetando los otros servidores y
+  dejando un `.bak` — editar ese JSON a mano es el paso que más fácil sale mal.
+  ⚠️ **`process.loadEnvFile` existe desde Node 20.12**, no desde la 20.0: en una anterior el
+  `.env` se ignoraría EN SILENCIO y el MCP apuntaría a `localhost:3010` con el archivo bien
+  puesto al lado. `config.js` corta con un mensaje explícito si la función no existe.
 - **La configuración vive en `mcp/.env`** (gitignoreado), no en el comando de registro: por eso
   conectarlo es `claude mcp add sistema-interno --scope user -- node .../src/index.js`, sin
   `--env`. Lo crea `npm run login` preguntando la URL; `npm run conectar` hace el registro con

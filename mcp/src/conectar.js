@@ -15,14 +15,66 @@
  */
 
 import { spawnSync } from 'child_process';
-import { existsSync } from 'fs';
-import { join } from 'path';
+import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'fs';
+import { homedir, platform } from 'os';
+import { dirname, join } from 'path';
 import { API_URL, DIR_PAQUETE } from './config.js';
 
 /** Nombre con el que queda registrado. */
 const NOMBRE = 'sistema-interno';
 /** Ruta absoluta del servidor. */
 const SERVIDOR = join(DIR_PAQUETE, 'src', 'index.js');
+
+/**
+ * Dónde guarda su configuración Claude Desktop, según el sistema.
+ * @returns {string} Ruta del claude_desktop_config.json.
+ */
+const archivoDesktop = () => ({
+    darwin: join(homedir(), 'Library', 'Application Support', 'Claude', 'claude_desktop_config.json'),
+    win32: join(process.env.APPDATA || join(homedir(), 'AppData', 'Roaming'), 'Claude', 'claude_desktop_config.json'),
+}[platform()] || join(homedir(), '.config', 'Claude', 'claude_desktop_config.json'));
+
+/**
+ * Registra el servidor en Claude Desktop, que no tiene CLI.
+ *
+ * Es para quien usa la app de escritorio y no Claude Code — típicamente alguien del equipo
+ * que no programa. Decirle «editá este JSON a mano» es pedirle justo lo que más fácil sale
+ * mal, y un error ahí no rompe solo este MCP: rompe el archivo entero y se le caen los demás.
+ *
+ * Por eso: se respeta lo que ya haya (se agrega una clave, no se reemplaza el archivo) y se
+ * deja un `.bak` antes de escribir.
+ * @returns {void}
+ */
+const conectarDesktop = () => {
+    const archivo = archivoDesktop();
+    console.log(`Registrando "${NOMBRE}" en Claude Desktop…`);
+    console.log(`  config:   ${archivo}`);
+    console.log(`  servidor: ${SERVIDOR}`);
+    console.log(`  API:      ${API_URL}  (de mcp/.env)\n`);
+
+    let config = {};
+    if (existsSync(archivo)) {
+        try {
+            config = JSON.parse(readFileSync(archivo, 'utf8'));
+        } catch (e) {
+            console.error(`El archivo existe pero no es JSON válido (${e.message}).`);
+            console.error('No lo toco: arreglalo o borralo y volvé a intentar.');
+            process.exit(1);
+        }
+        copyFileSync(archivo, `${archivo}.bak`);
+        console.log(`Respaldo del anterior en ${archivo}.bak`);
+    } else {
+        mkdirSync(dirname(archivo), { recursive: true });
+    }
+
+    const otros = Object.keys(config.mcpServers || {}).filter(k => k !== NOMBRE);
+    config.mcpServers = { ...config.mcpServers, [NOMBRE]: { command: 'node', args: [SERVIDOR] } };
+    writeFileSync(archivo, `${JSON.stringify(config, null, 2)}\n`);
+
+    console.log(`\nListo. ${otros.length ? `Se conservaron los otros servidores (${otros.join(', ')}).` : ''}`);
+    console.log('\nCERRÁ Y VOLVÉ A ABRIR Claude Desktop (no alcanza con cerrar la ventana).');
+    console.log('Si todavía no iniciaste sesión: npm run login');
+};
 
 /**
  * Corre el CLI de Claude.
@@ -46,6 +98,8 @@ const main = () => {
         console.error('Falta `mcp/.env`. Corré primero `npm run login`, que lo crea.\n');
         process.exit(1);
     }
+
+    if (process.argv.includes('--desktop')) return conectarDesktop();
 
     console.log(`Registrando "${NOMBRE}" en Claude Code…`);
     console.log(`  servidor: ${SERVIDOR}`);
