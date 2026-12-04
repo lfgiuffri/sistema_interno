@@ -10,10 +10,11 @@
   },
   "scripts": {
     "login": "node src/login.js",
+    "conectar": "node src/conectar.js",
     "estado": "node src/login.js --estado",
     "salir": "node src/login.js --salir",
-    "start": "node src/index.js",
-    "herramientas": "node src/index.js --listar"
+    "herramientas": "node src/index.js --listar",
+    "start": "node src/index.js"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.2"

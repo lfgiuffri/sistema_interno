@@ -134,13 +134,5 @@ export default [
         metodo: 'GET',
         path: '/dashboard/estadisticas',
         entrada: { anio: { type: 'integer', description: 'Año (default: el actual).' } }
-    },
-    {
-        nombre: 'cotizacion_dolar',
-        capability: 'configuracion:read',
-        escribe: false,
-        descripcion: 'Configuración de negocio, incluida la COTIZACION_DOLAR vigente y el REDONDEO_ABONOS. Todos los montos en pesos de los abonos en USD dependen de ese número.',
-        metodo: 'GET',
-        path: '/app-config'
     }
 ];

@@ -11,7 +11,30 @@
  */
 
 import { homedir } from 'os';
-import { join } from 'path';
+import { dirname, join, resolve } from 'path';
+import { fileURLToPath } from 'url';
+
+/** Raíz del paquete `mcp/` (este archivo vive en `mcp/src/`). */
+export const DIR_PAQUETE = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+
+/**
+ * Carga `mcp/.env` si existe.
+ *
+ * Es lo que hace que conectarlo a Claude sea `-- node .../src/index.js` a secas, sin arrastrar
+ * un `--env SI_API_URL=...` en la línea de comandos: la URL de la API y los interruptores no
+ * cambian de una corrida a otra, así que son configuración del paquete, no argumentos de
+ * invocación. Un parámetro que hay que repetir cada vez es un parámetro que alguna vez se va a
+ * escribir mal.
+ *
+ * ⚠️ `loadEnvFile` NO pisa lo que ya está en el entorno, y eso es a propósito: el archivo es el
+ * DEFAULT y una variable puesta a mano manda. Así `SI_MCP_SOLO_LECTURA=1 npm run herramientas`
+ * sigue funcionando sin tocar el .env.
+ */
+try {
+    process.loadEnvFile(join(DIR_PAQUETE, '.env'));
+} catch {
+    // Sin .env se usan los defaults de abajo. No es un error: `npm run login` lo crea.
+}
 
 /** URL base de la API, con `/api` incluido. */
 export const API_URL = (process.env.SI_API_URL || 'http://localhost:3010/api').replace(/\/+$/, '');
@@ -29,6 +52,19 @@ export const ARCHIVO_CREDENCIALES = join(DIR_CONFIG, 'credenciales.json');
  * producción con la tranquilidad de que no puede tocar nada.
  */
 export const SOLO_LECTURA = ['1', 'true', 'si', 'sí'].includes(String(process.env.SI_MCP_SOLO_LECTURA || '').toLowerCase());
+
+/**
+ * Qué GRUPOS del catálogo se cargan. Vacío = todos.
+ *
+ * El catálogo entero pasa las 120 herramientas y varios clientes MCP empiezan a elegir mal
+ * pasadas las 100. Esto no es seguridad —el filtro por capability y la confirmación humana
+ * siguen igual—: es para que quien abre el MCP a seguir tareas no cargue también sueldos,
+ * facturación e infraestructura.
+ *
+ * Grupos: negocio, trabajo, infraestructura, gente, administracion, peligrosas.
+ */
+export const GRUPOS_ACTIVOS = String(process.env.SI_MCP_GRUPOS || '')
+    .split(',').map(g => g.trim().toLowerCase()).filter(Boolean);
 
 /**
  * Apaga las operaciones PELIGROSAS (SQL masivo y deploy de FullGlass, facturación mensual,

@@ -37,6 +37,10 @@ export const tieneCapability = (caps, cap) => caps.includes(COMODIN) || caps.inc
  * @returns {boolean} true si se publica.
  */
 export const puedeUsar = (caps, herramienta) => {
+    // Algunas rutas no llevan capability PORQUE el alcance es duro por `userId` en el
+    // service: la cuenta propia y las notificaciones personales, igual que `/me`. No es un
+    // agujero: no hay forma de pedir las de otro. Se publican siempre, como el backend.
+    if (herramienta.sinCapability) return true;
     // `capabilityAlguna` = alcanza con UNA. Espeja a `puedeAlguna` del controller de
     // mantenimiento: el historial de trabajos mezcla SQL y deploy, y se ve entero con
     // cualquiera de las dos capabilities de ejecución.
@@ -54,6 +58,7 @@ export const puedeUsar = (caps, herramienta) => {
  * @returns {string} Qué falta, listo para mostrar.
  */
 export const faltanPara = (caps, herramienta) => {
+    if (herramienta.sinCapability) return '(ninguna)';
     if (herramienta.capabilityAlguna) return `alguna de ${herramienta.capabilityAlguna.join(' o ')}`;
     const requeridas = Array.isArray(herramienta.capability) ? herramienta.capability : [herramienta.capability];
     return requeridas.filter(c => !tieneCapability(caps, c)).join(' + ');

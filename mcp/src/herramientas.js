@@ -19,7 +19,7 @@
 import { randomUUID } from 'crypto';
 import catalogo from './catalogo/index.js';
 import { ErrorApi, llamar } from './api.js';
-import { SIN_PELIGROSAS, SOLO_LECTURA } from './config.js';
+import { GRUPOS_ACTIVOS, SIN_PELIGROSAS, SOLO_LECTURA } from './config.js';
 import { headersAuth, invalidarContexto, obtenerContexto } from './sesion.js';
 import { faltanPara, puedeUsar } from './permisos.js';
 import { consumirToken, emitirToken, pedirConfirmacionHumana, verificarToken } from './confirmacion.js';
@@ -46,6 +46,9 @@ const paramsDeRuta = (path) => [...String(path || '').matchAll(/\{(\w+)\}/g)].ma
 
 /** ¿Esta herramienta está apagada por configuración? Devuelve el motivo o null. */
 const apagadaPor = (h) => {
+    if (GRUPOS_ACTIVOS.length && !GRUPOS_ACTIVOS.includes(h.grupo)) {
+        return `su grupo ("${h.grupo}") no está en SI_MCP_GRUPOS`;
+    }
     if (SOLO_LECTURA && h.escribe) return 'el MCP está en modo solo lectura (SI_MCP_SOLO_LECTURA)';
     if (SIN_PELIGROSAS && h.peligrosa) return 'las operaciones peligrosas están apagadas (SI_MCP_SIN_PELIGROSAS)';
     return null;
@@ -113,13 +116,15 @@ const informeContexto = async () => {
     const { user, capabilities, modules } = await obtenerContexto(true);
     const esAdmin = capabilities.includes('*');
 
-    const disponibles = [];
+    // Agrupadas y no en una lista plana: con más de 120 herramientas, «cuáles tengo de
+    // tareas» es la pregunta real y una enumeración corrida no la contesta.
+    const disponibles = {};
     const ocultas = [];
     for (const h of catalogo) {
         const apagada = apagadaPor(h);
         if (apagada) ocultas.push({ herramienta: h.nombre, motivo: apagada });
-        else if (puedeUsar(capabilities, h)) disponibles.push(h.nombre);
-        else ocultas.push({ herramienta: h.nombre, motivo: `te falta: ${faltanPara(capabilities, h)}` });
+        else if (puedeUsar(capabilities, h)) (disponibles[h.grupo] ??= []).push(h.nombre);
+        else ocultas.push({ herramienta: h.nombre, grupo: h.grupo, motivo: `te falta: ${faltanPara(capabilities, h)}` });
     }
 
     return {
@@ -130,6 +135,7 @@ const informeContexto = async () => {
         capabilities: esAdmin ? ['* (todas)'] : capabilities,
         modulosCargados: modules.map(m => m.key),
         herramientasDisponibles: disponibles,
+        totalDisponibles: Object.values(disponibles).reduce((t, l) => t + l.length, 0),
         herramientasOcultas: ocultas,
         nota: 'Las herramientas ocultas no están en esta sesión. Los permisos los decide el rol del usuario en el '
             + 'Sistema Interno y se piden desde Administración → Roles; este MCP no los puede otorgar. '

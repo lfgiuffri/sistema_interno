@@ -37,8 +37,9 @@ cd frontend && npm run build    # vue-tsc + vite build (debe quedar VERDE)
 cd e2e && npm test
 
 # MCP (trabajar con el sistema desde Claude)
-cd mcp && npm install && SI_API_URL=http://localhost:3000/api npm run login
-cd mcp && npm run herramientas   # qué herramientas ve ESTE usuario (auditar un rol)
+cd mcp && npm install && npm run login   # crea mcp/.env + inicia sesión
+cd mcp && npm run conectar               # lo registra en Claude Code (--scope user)
+cd mcp && npm run herramientas           # qué herramientas ve ESTE usuario (auditar un rol)
 ```
 
 Docs interactivas: `http://localhost:3010/api/docs` (Scalar) · spec: `/api/openapi.json`.
@@ -909,14 +910,43 @@ Claude. Doc completa en `docs/mcp.md`.
   frentes de auth, la app y el portal), el access token dura 15 min —así que un header fijo en
   la config del cliente no serviría— y las credenciales no salen de la máquina. El costo es
   que no se puede usar desde claude.ai; si hiciera falta, el catálogo y el filtro se reusan.
+- **La configuración vive en `mcp/.env`** (gitignoreado), no en el comando de registro: por eso
+  conectarlo es `claude mcp add sistema-interno --scope user -- node .../src/index.js`, sin
+  `--env`. Lo crea `npm run login` preguntando la URL; `npm run conectar` hace el registro con
+  la ruta ya resuelta. Se carga con `process.loadEnvFile()` (nativo, sin dependencias) y
+  ⚠️ **no pisa lo que ya esté en el entorno**: el archivo es el default y una variable a mano
+  manda (`SI_MCP_SOLO_LECTURA=1 npm run herramientas`). ⚠️ El servidor arranca desde cualquier
+  directorio, así que todo path sale de `import.meta.url` (`DIR_PAQUETE`), nunca del cwd.
 - **Credenciales**: `npm run login` guarda el REFRESH token en `~/.config/sistema-interno-mcp/`
   con permisos 0600. ⚠️ `/auth/refresh` ROTA el token y el servidor reescribe el archivo cada
   vez: sin eso la sesión se corta sola a la semana.
-- **Catálogo CURADO, no generado**: 95 herramientas sobre 221 endpoints, 41 que escriben y
-  **14 PELIGROSAS** (SQL masivo y deploy de FullGlass, cambio de rama, aprobar el canario,
-  facturación mensual, actualización masiva de precios y de sueldos, aumentos programados).
-  Siguen afuera todos los DELETE y la escritura de la grilla de planificación.
-  `SI_MCP_SOLO_LECTURA=1` apaga las 41 que escriben; `SI_MCP_SIN_PELIGROSAS=1` solo las 14.
+- **Catálogo CURADO, no generado**: 125 herramientas sobre 221 endpoints, 56 que escriben y
+  **19 PELIGROSAS**. Seis grupos: `negocio`, `trabajo`, `infraestructura`, `gente`,
+  `administracion` (usuarios, roles, espacios + matriz, webhooks, notificaciones personales,
+  configuración) y `peligrosas`. Siguen afuera todos los DELETE y la escritura de la grilla de
+  planificación. `SI_MCP_SOLO_LECTURA=1` apaga las 56 que escriben; `SI_MCP_SIN_PELIGROSAS=1`
+  solo las 19; **`SI_MCP_GRUPOS=trabajo,administracion`** carga únicamente esos grupos.
+  ⚠️ Ese último existe porque 126 herramientas (admin con `*`) es MUCHO: varios clientes MCP
+  empiezan a elegir mal pasadas las ~100. No es seguridad —el filtro por capability no cambia—,
+  es foco.
+- **Las que cambian QUIÉN PUEDE QUÉ son peligrosas**: `usuarios_crear`, `usuarios_editar`,
+  `roles_crear` y `roles_editar`, más `webhooks_crear`. No alcanzaba con marcarlas: cada una
+  lee el estado real y arma el resumen que importa. `roles_editar` muestra el DIFF
+  («Capabilities: 4 → 2», qué se quita, qué se agrega y **a cuántos usuarios afecta** — el
+  `usersCount` solo lo trae el LISTADO de roles, no el detalle, de ahí la segunda llamada);
+  `usuarios_editar` marca en rojo el cambio de rol, si el rol destino tiene el comodín `*` y
+  el reseteo de contraseña. `usuarios_activar` NO pide confirmación: es reversible con la
+  misma llamada y el backend ya protege al último admin y a uno mismo.
+  `webhooks_crear` es peligrosa por otro motivo: sin `events` la suscripción queda en `["*"]`
+  y manda TODOS los eventos del sistema a una URL de afuera.
+- **Cuatro herramientas sin capability** (`sinCapability: true`): `mi_cuenta_ver/_editar` y
+  `notificaciones_listar/_marcar_leidas`. Se publican SIEMPRE, igual que hace el backend: el
+  alcance es duro por `userId` en el service (como `/me`) y los campos del perfil están
+  whitelisteados, así que por ahí no se puede tocar el rol propio.
+- ⚠️ **`usuarios_listar` y `roles_listar` NO siguen el envelope del resto**: las filas vienen en
+  `data.users` (+ `data.paginate`) y `data.roles`, no en `data` + `meta`. Es herencia del
+  kernel y está dicho en la descripción de cada herramienta, porque quien busque `data[0].id`
+  concluye que no hay usuarios.
 - ⚠️ **Las peligrosas exigen confirmación de una PERSONA, y eso tiene un porqué**: un paso de
   confirmación que el modelo pueda cumplir solo (llamar a «confirmar» y después a «ejecutar»)
   es decoración. Las tres piezas, en `mcp/src/confirmacion.js`: (1) **vista previa obligatoria**
@@ -936,6 +966,11 @@ Claude. Doc completa en `docs/mcp.md`.
   base por base. Si alguna vez se saca la elicitación, hay que sacar también esta herramienta.
 - `capabilityAlguna` en el catálogo = alcanza con UNA de la lista; espeja a `puedeAlguna` del
   controller de mantenimiento (el historial de trabajos mezcla SQL y deploy).
+- **La matriz de accesos a espacios son CUATRO herramientas, no dos**: un par por eje
+  (espacio→usuarios y usuario→espacios), porque cada eje reemplaza SOLO lo suyo. Las dos
+  escrituras son reemplazos completos — hay que leer primero y mandar la lista entera, porque
+  quien no esté pierde el acceso. Y como el permiso de tareas es de dos capas, sacar a alguien
+  de un espacio lo deja sin ver esas tareas aunque conserve `tareas:read`.
 - ⚠️ **Los PUT son REEMPLAZO COMPLETO** en clientes, abonos, proyectos, tareas, empleados y
   sitios: su `validateUpdate` reusa `validateCreate`, así que valida como un alta y lo que no
   se manda se pisa. El catálogo los marca requeridos y avisa que hay que leer primero.

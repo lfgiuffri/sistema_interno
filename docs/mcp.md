@@ -58,28 +58,63 @@ El costo es que no se puede usar desde claude.ai (web): un conector remoto neces
 OAuth. Si algún día hace falta, el catálogo y el filtro se reusan tal cual; lo único nuevo
 sería el transporte y la autenticación.
 
-## Credenciales
+## Configuración y credenciales: dos archivos, dos lugares
 
-`npm run login` pide usuario y contraseña (y el código MFA si la cuenta lo tiene), y guarda el
-**refresh token** en `~/.config/sistema-interno-mcp/credenciales.json` con permisos `0600`.
+Están separados a propósito, porque tienen vidas distintas.
 
-- Se guarda el refresh y no el access porque el access nace venciéndose.
+**`mcp/.env`** (en el repo, gitignoreado) — contra qué API habla y qué deja hacer. Lo crea
+`npm run login` preguntando la URL; el modelo con todo comentado es `.env.example`. Lo carga
+`config.js` con `process.loadEnvFile()`, nativo de Node, sin dependencias.
+
+Que exista es lo que hace que registrar el MCP en Claude sea `-- node .../src/index.js` a
+secas, sin arrastrar un `--env SI_API_URL=...`: la URL no cambia de una corrida a otra, así
+que es configuración del paquete y no un argumento de invocación. Un parámetro que hay que
+repetir en cada registro es un parámetro que alguna vez se escribe mal.
+
+⚠️ `loadEnvFile` **no pisa** lo que ya está en el entorno, y eso es deliberado: el archivo es
+el default y una variable puesta a mano manda. Así `SI_MCP_SOLO_LECTURA=1 npm run herramientas`
+funciona sin tocar nada.
+
+**`~/.config/sistema-interno-mcp/credenciales.json`** (modo `0600`) — el refresh token.
+
+- Se guarda el refresh y no el access porque el access dura 15 minutos: nace venciéndose.
 - ⚠️ `POST /auth/refresh` **ROTA** el refresh token. El servidor reescribe el archivo cada vez;
   si no lo hiciera, el guardado se volvería el de hace una semana y la sesión se cortaría sola
   sin que nadie entienda por qué.
-- La contraseña no se guarda en ningún lado. La alternativa —ponerla en la config del cliente
-  MCP— deja la credencial en un archivo que se sincroniza entre máquinas, aparece en capturas
-  de pantalla y se commitea por accidente.
+- La contraseña no se guarda en ningún lado, y el token **no va en el `.env`**: ese archivo
+  está en el árbol del repo, y un token ahí adentro es una sesión de 7 días a un `git add -A`
+  de distancia.
+
+### Registrarlo en Claude
+
+`npm run conectar` (`src/conectar.js`) resuelve la ruta absoluta desde `import.meta.url` y
+corre el CLI por vos. Dos decisiones:
+
+- **`--scope user`**, no el `local` que viene por defecto: el MCP es una herramienta del
+  usuario, no de este repositorio. Con `local` solo aparecería trabajando dentro de esta
+  carpeta, que es justo lo contrario de lo que se quiere.
+- **Re-registrar es idempotente**: si ya estaba, lo quita y lo vuelve a agregar. `claude mcp
+  add` falla sobre un nombre existente, y dejar al usuario adivinando que tiene que borrarlo
+  primero es la fricción que el script viene a sacar. No se pierde nada: la sesión vive en el
+  home, no en el registro.
+
+`claude mcp add` **exige** el comando a ejecutar — es cómo el CLI sabe qué arrancar y no hay
+forma de registrar un stdio sin decírselo. Lo que sí se puede es que no lo escriba una persona.
+
+⚠️ El servidor se arranca desde cualquier directorio, así que **todo path se resuelve contra
+`import.meta.url`, nunca contra el cwd**. `DIR_PAQUETE` en `config.js` es la raíz de esa
+resolución; romperlo haría que el `.env` deje de encontrarse según desde dónde se lance.
 
 ## Operaciones peligrosas: cómo se confirman
 
 El catálogo es curado, no generado: de los **221 endpoints** con capability del sistema hay
-**95 herramientas**. No es solo una cuestión de tamaño (ningún cliente MCP maneja 221 tools).
+**125 herramientas** repartidas en seis grupos. No es solo una cuestión de tamaño (ningún cliente MCP maneja 221 tools).
 
-De esas, **14 están marcadas como PELIGROSAS**: SQL masivo y deploy de FullGlass, cambio de
+De esas, **19 están marcadas como PELIGROSAS**: SQL masivo y deploy de FullGlass, cambio de
 rama, aprobación del canario, facturación mensual, actualización masiva de precios de abonos,
-y actualización y aumentos programados de sueldos. Ninguna se ejecuta sin que **una persona**
-lo confirme.
+actualización y aumentos programados de sueldos, y **las cinco que cambian quién puede qué**
+(crear y editar usuarios, crear y editar roles, crear un webhook). Ninguna se ejecuta sin que
+**una persona** lo confirme.
 
 ### Por qué un «confirmá» a secas no sirve
 
@@ -139,22 +174,88 @@ de pedirle que escriba `CONFIRMO`. **Si algún día se saca la elicitación, hay
 esta herramienta**: sin ella el canario se aprobaría solo, que es exactamente lo que vino a
 evitar.
 
-### Qué sigue afuera
-
-Todos los `DELETE`, y la escritura de la grilla de planificación de sueldos. Borrar en masa
-desde un chat, donde el alcance real de un filtro no se ve, es la forma más barata de perder
-trabajo ajeno.
-
 ### Interruptores
 
 | Variable | Qué apaga |
 |----------|-----------|
-| `SI_MCP_SIN_PELIGROSAS=1` | Las 14 peligrosas. Deja el resto de las escrituras (cargar una tarea, editar un cliente) |
-| `SI_MCP_SOLO_LECTURA=1` | Las 41 que escriben, peligrosas incluidas |
+| `SI_MCP_SIN_PELIGROSAS=1` | Las 19 peligrosas. Deja el resto de las escrituras (cargar una tarea, editar un cliente) |
+| `SI_MCP_SOLO_LECTURA=1` | Las 56 que escriben, peligrosas incluidas |
+| `SI_MCP_GRUPOS=trabajo,negocio` | Todo lo que no sea de esos grupos. Vacío = todos |
 | `SI_MCP_SIN_ELICITACION=1` | ⚠️ Al revés: **permite** las peligrosas sin confirmación humana |
 
-Medido contra la base local, para el rol Administrador: 96 herramientas en total, 82 con
-`SIN_PELIGROSAS`, 55 con `SOLO_LECTURA`.
+Medido contra la base local, para el rol Administrador: **126** herramientas en total
+(negocio 25, trabajo 30, infraestructura 10, gente 11, administración 31, peligrosas 18, más
+`sistema_contexto`). Un usuario con 4 capabilities ve **22**.
+
+⚠️ **126 es mucho**: varios clientes MCP empiezan a elegir mal pasadas las ~100 herramientas.
+Para eso está `SI_MCP_GRUPOS`: quien abre el MCP a seguir tareas no tiene por qué cargar
+también sueldos, facturación e infraestructura. No es una medida de seguridad —el filtro por
+capability y la confirmación humana siguen igual—, es de foco.
+
+## Administración: las rutas sin capability y la escalada de privilegios
+
+El grupo `administracion` (usuarios, roles, espacios de trabajo, webhooks, notificaciones
+personales y configuración) tiene tres particularidades que no aparecen en los demás.
+
+### Rutas sin capability
+
+`mi_cuenta_ver`, `mi_cuenta_editar`, `notificaciones_listar` y `notificaciones_marcar_leidas`
+llevan `sinCapability: true` y se publican **siempre**. No es un agujero: el alcance es duro
+por `userId` en el service, igual que `/me`, y no existe forma de pedir las de otro. Los campos
+de `PUT /users/my-account` están whitelisteados en el servidor, así que por ahí no se puede
+cambiar el rol propio.
+
+Verificado: un usuario con 4 capabilities (ninguna de `usuarios:*`) ve esas cuatro herramientas
+y le funcionan, mientras `usuarios_listar` le responde «te falta `usuarios:read`».
+
+### Las cuatro operaciones que cambian quién puede qué
+
+`usuarios_crear`, `usuarios_editar`, `roles_crear` y `roles_editar` son **las únicas del
+sistema que modifican permisos**, así que van marcadas `peligrosa` y exigen confirmación
+humana. No alcanza con una advertencia genérica: cada una lee el estado real y arma un resumen
+que dice lo que importa.
+
+- `roles_editar` muestra el **diff**: `Capabilities: 4 → 2`, qué se quita, qué se agrega y
+  **a cuántos usuarios afecta**. Una lista plana de las 2 que quedan escondería que se están
+  revocando 3. ⚠️ El `usersCount` solo lo trae el LISTADO de roles, no el detalle, así que el
+  contexto hace esa segunda llamada a propósito.
+- `usuarios_editar` compara contra el usuario actual y marca en rojo las dos escaladas:
+  «🔴 CAMBIA DE ROL: X → Administrador», «🔴 El rol destino tiene el comodín `*`» y
+  «🔴 SE LE RESETEA LA CONTRASEÑA».
+- `usuarios_crear` resuelve el nombre del rol destino —«rol 7» no le dice nada a nadie— y
+  avisa si tiene el comodín.
+
+`usuarios_activar` **no** pide confirmación: es reversible con la misma llamada, y el backend
+ya protege lo importante (nadie se desactiva a sí mismo, el último admin activo no se puede
+dar de baja).
+
+`webhooks_crear` también es peligrosa, por otro motivo: manda datos de la empresa a una URL de
+afuera y, **sin `events`, la suscripción queda en `["*"]`** — todos los eventos del sistema. El
+resumen lo dice en rojo. Listar, ver, probar y mirar el log de entregas no piden nada.
+
+### La matriz de accesos es de DOBLE EJE
+
+Hay cuatro herramientas y conviene entender por qué no son dos:
+
+| Eje | Ver | Escribir |
+|-----|-----|----------|
+| Espacio → usuarios | `espacios_accesos_ver` | `espacios_accesos_set` |
+| Usuario → espacios | `espacios_de_usuario_ver` | `espacios_de_usuario_set` |
+
+**Cada eje reemplaza solo lo suyo.** Mandar la lista de usuarios de un espacio no toca los
+accesos de esos usuarios a otros espacios, y viceversa. Las dos escrituras son reemplazos
+completos: hay que leer primero y mandar la lista entera, porque quien no esté pierde el
+acceso. Los administradores entran por su rol y nunca aparecen en la matriz.
+
+Ojo con el efecto, porque el permiso de tareas es de **dos capas**: sacar a alguien de un
+espacio lo deja sin ver esas tareas aunque conserve `tareas:read`.
+
+### Formas de respuesta que no siguen la convención
+
+`usuarios_listar` devuelve las filas en `data.users` y la paginación en `data.paginate`;
+`roles_listar` las devuelve en `data.roles`. No usan el `data` + `meta` del resto del sistema
+—es herencia del kernel— y está dicho en la descripción de cada herramienta, porque un modelo
+que busque `data[0].id` no encuentra nada y concluye que no hay usuarios.
 
 ## Los PUT son REEMPLAZO COMPLETO
 
@@ -192,7 +293,8 @@ mcp/
         ├── trabajo.js    # tareas, documentación, incidencias
         ├── infraestructura.js  # servidores, sitios, panel, estadísticas
         ├── gente.js      # empleados, vacaciones, sueldos
-        └── peligrosas.js # las 14 que exigen confirmación humana
+        ├── administracion.js # usuarios, roles, espacios, webhooks, notificaciones, config
+        └── peligrosas.js # SQL/deploy de FullGlass, facturación, aumentos masivos
 ```
 
 ⚠️ **stdout es del protocolo.** Un `console.log` suelto le mete basura al JSON-RPC y el cliente
@@ -251,8 +353,9 @@ npm run herramientas  # qué herramientas ve ESTE usuario (auditar un rol sin ab
 `npm run herramientas` es la forma de contestar «¿qué va a ver Fulano?»: se corre con su
 cuenta y se lee la lista.
 
-## Qué queda afuera de esta primera tanda
+## Qué queda afuera
 
-Usuarios y roles, espacios de trabajo (ABM y matriz de accesos), webhooks, notificaciones
-personales y configuración. Ninguno tiene impedimento de diseño: es catálogo por escribir,
-siguiendo el patrón de arriba.
+Todos los `DELETE` (abonos, clientes, proyectos, tareas, documentos, usuarios, roles, espacios,
+suscripciones de webhook) y la escritura de la grilla de planificación de sueldos. Borrar en
+masa desde un chat, donde el alcance real de un filtro no se ve, es la forma más barata de
+perder trabajo ajeno.

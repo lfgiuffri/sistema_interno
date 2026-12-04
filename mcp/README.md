@@ -8,95 +8,125 @@ cotidianas.
 herramienta de abonos en la sesión. El diseño y sus porqués están en
 [`docs/mcp.md`](../docs/mcp.md).
 
-## Instalación
+## Puesta en marcha
+
+Tres comandos, ninguna ruta, ninguna variable:
 
 ```bash
 cd mcp
 npm install
+npm run login      # crea mcp/.env (te pregunta contra qué API) e inicia tu sesión
+npm run conectar   # lo registra en Claude Code
 ```
 
-## Iniciar sesión (una sola vez)
+Y listo. Abrí o reiniciá Claude Code y escribí `/mcp` para verlo conectado.
 
-Apuntá a la API que corresponda y logueate con **tu** cuenta del sistema:
-
-```bash
-# Desarrollo (backend local en :3000)
-SI_API_URL=http://localhost:3000/api npm run login
-
-# Producción
-SI_API_URL=https://sys.positivemedia.com.ar/api npm run login
-```
-
-Pide usuario y contraseña, y el código de 6 dígitos si tenés MFA. Guarda un refresh token en
-`~/.config/sistema-interno-mcp/credenciales.json` con permisos `0600`. La contraseña no se
-guarda en ningún lado.
+`npm run login` pide usuario y contraseña (y el código MFA si tu cuenta lo tiene) y guarda un
+refresh token en `~/.config/sistema-interno-mcp/credenciales.json` con permisos `0600`. La
+contraseña no se guarda en ningún lado.
 
 ```bash
-npm run estado        # ¿la sesión sigue válida? ¿con qué usuario y rol?
+npm run estado        # ¿la sesión sigue válida? ¿con qué usuario y rol? ¿contra qué API?
 npm run herramientas  # qué herramientas vas a ver en Claude
 npm run salir         # borrar las credenciales
 ```
 
-## Conectarlo a Claude Code
+### Cambiar de API
+
+Editá **una línea** de `mcp/.env`:
 
 ```bash
-claude mcp add sistema-interno \
-  --env SI_API_URL=https://sys.positivemedia.com.ar/api \
-  -- node /home/leonel/Documentos/positivemedia/sistema_interno/mcp/src/index.js
+SI_API_URL=https://sys.positivemedia.com.ar/api
 ```
 
-Para Claude Desktop, en `claude_desktop_config.json`:
+No hace falta volver a registrar nada en Claude: el servidor lee ese archivo al arrancar. Sí
+hace falta `npm run login` de nuevo, porque la sesión es de la otra API.
+
+### Si preferís registrarlo a mano
+
+`npm run conectar` hace esto por vos (con la ruta ya resuelta):
+
+```bash
+claude mcp add sistema-interno --scope user -- node /ruta/a/sistema_interno/mcp/src/index.js
+```
+
+Dos detalles de ese comando:
+
+- **No lleva `--env`.** Todo lo configurable vive en `mcp/.env`. Un parámetro que hay que
+  repetir en cada registro es un parámetro que alguna vez se escribe mal.
+- **`--scope user`**, no el `local` que viene por defecto: el MCP es una herramienta tuya, no
+  de este repositorio, y con `local` solo aparecería trabajando dentro de esta carpeta.
+
+El comando a ejecutar **sí o sí** hay que dárselo: es cómo `claude mcp add` sabe qué arrancar.
+Lo que se puede evitar es que lo escriba una persona, y de eso se encarga `npm run conectar`.
+
+Para Claude Desktop, en `claude_desktop_config.json` (también sin `env`):
 
 ```json
 {
   "mcpServers": {
     "sistema-interno": {
       "command": "node",
-      "args": ["/home/leonel/Documentos/positivemedia/sistema_interno/mcp/src/index.js"],
-      "env": { "SI_API_URL": "https://sys.positivemedia.com.ar/api" }
+      "args": ["/ruta/a/sistema_interno/mcp/src/index.js"]
     }
   }
 }
 ```
 
-> La ruta tiene que ser **absoluta** en los dos casos.
+## Configuración: `mcp/.env`
 
-## Variables de entorno
+Lo crea `npm run login`. El modelo está en [`.env.example`](.env.example), con todas las
+opciones comentadas. **Acá no van credenciales** — el token vive en el home.
 
 | Variable | Default | Para qué |
 |----------|---------|----------|
 | `SI_API_URL` | `http://localhost:3010/api` | Base de la API. **Tiene que terminar en `/api`** |
 | `SI_MCP_SOLO_LECTURA` | `0` | En `1`, no se publica ninguna herramienta que escriba |
-| `SI_MCP_SIN_PELIGROSAS` | `0` | En `1`, apaga las 14 operaciones peligrosas y deja el resto de las escrituras |
+| `SI_MCP_SIN_PELIGROSAS` | `0` | En `1`, apaga las 19 operaciones peligrosas y deja el resto de las escrituras |
+| `SI_MCP_GRUPOS` | *(todos)* | Qué grupos cargar, separados por coma: `negocio,trabajo,infraestructura,gente,administracion,peligrosas` |
 | `SI_MCP_SIN_ELICITACION` | `0` | ⚠️ En `1`, permite las peligrosas en clientes que no saben preguntarle a una persona. Leé abajo qué deja de valer |
 | `SI_MCP_TTL_CONTEXTO_MS` | `60000` | Cada cuánto se relee `GET /me` para detectar cambios de permisos |
 | `SI_MCP_TIMEOUT_MS` | `30000` | Timeout de cada llamada a la API |
 | `SI_MCP_CONFIG_DIR` | `~/.config/sistema-interno-mcp` | Dónde viven las credenciales |
 
-Apuntarlo a producción en modo lectura es una combinación razonable para consultar sin riesgo:
+Lo que pongas en el entorno **pisa** al archivo, así que podés probar algo puntual sin tocarlo:
 
 ```bash
-SI_API_URL=https://sys.positivemedia.com.ar/api SI_MCP_SOLO_LECTURA=1
+SI_MCP_SOLO_LECTURA=1 npm run herramientas
 ```
 
 ## Qué hay adentro
 
-95 herramientas en cinco grupos, de las cuales 41 escriben y 14 son peligrosas:
+125 herramientas en seis grupos, de las cuales 56 escriben y 19 son peligrosas:
 
 | Grupo | Cubre |
 |-------|-------|
-| Negocio | clientes, abonos (listado, resumen, historial de precios, parte para el ERP), facturaciones, proyectos, cobranzas y grilla anual, áreas, servicios, formas de facturación |
-| Trabajo | tareas (listados con los 14 filtros, detalle, resumen, análisis, crear/editar/mover/clonar/comentar, lote), incidencias del portal, documentación con su buscador |
-| Infraestructura | servidores y métricas, sitios web con vistas y velocidad, chequeo manual, panel, estadísticas, cotización |
-| Gente | empleados y su ficha, vacaciones, sueldos e historial, planificación, cuentas |
-| **Peligrosas** | SQL masivo y deploy de FullGlass, cambio de rama, aprobación del canario, facturación mensual, actualización masiva de precios y de sueldos, aumentos programados |
+| `negocio` | clientes, abonos (listado, resumen, historial de precios, parte para el ERP), facturaciones, proyectos, cobranzas y grilla anual, áreas, servicios, formas de facturación |
+| `trabajo` | tareas (listados con los 14 filtros, detalle, resumen, análisis, crear/editar/mover/clonar/comentar, lote), incidencias del portal, documentación con su buscador |
+| `infraestructura` | servidores y métricas, sitios web con vistas y velocidad, chequeo manual, panel, estadísticas |
+| `gente` | empleados y su ficha, vacaciones, sueldos e historial, planificación, cuentas |
+| `administracion` | usuarios, roles y el catálogo de capabilities, espacios de trabajo y su matriz de accesos, webhooks, tu cuenta, tus notificaciones, configuración de negocio |
+| `peligrosas` | SQL masivo y deploy de FullGlass, cambio de rama, aprobación del canario, facturación mensual, actualización masiva de precios y de sueldos, aumentos programados |
 
 **Lo que sigue afuera**: todos los borrados y la escritura de la grilla de planificación de
 sueldos.
 
+> **Son muchas.** Varios clientes MCP empiezan a elegir mal pasadas las ~100 herramientas. Si
+> usás el MCP para una cosa en particular, cargá solo lo que necesites:
+> `SI_MCP_GRUPOS=trabajo,administracion` baja de 126 a 62.
+
+### Las cuatro que no piden ninguna capability
+
+`mi_cuenta_ver`, `mi_cuenta_editar`, `notificaciones_listar` y `notificaciones_marcar_leidas`
+están siempre disponibles. Solo pueden tocar **lo tuyo**: el alcance es por `userId` en el
+servidor, igual que `/me`, y los campos del perfil están whitelisteados (no hay forma de
+cambiarse el rol por ahí).
+
 ## Las operaciones peligrosas
 
-Las 14 marcadas con ⚠️ **no se ejecutan sin que una persona lo confirme**. Van en dos pasos:
+Las 19 marcadas con ⚠️ **no se ejecutan sin que una persona lo confirme**. Son las que mueven
+plata, tocan producción de los clientes, o **cambian quién puede qué** (crear y editar
+usuarios, crear y editar roles, crear un webhook). Van en dos pasos:
 
 1. `..._preview` corre la vista previa **real** del sistema (la misma que la pantalla muestra
    en su modal) y devuelve un `tokenConfirmacion`.
@@ -105,6 +135,10 @@ Las 14 marcadas con ⚠️ **no se ejecutan sin que una persona lo confirme**. V
 
 El token queda atado a los valores que se previsualizaron: si cambia aunque sea un id, deja de
 servir. Vale 10 minutos y es de un solo uso.
+
+Las que no tienen vista previa propia (editar un rol, cambiar de rol a un usuario, aprobar el
+canario) leen el estado real y te muestran **la diferencia**: `Capabilities: 4 → 2`, qué se
+quita, qué se agrega y a cuántas personas afecta.
 
 > **Por qué esto es una confirmación y no un trámite**: la pregunta viaja por el protocolo MCP
 > hasta el cliente, que te la muestra a vos. El modelo no puede contestarla — la respuesta no
@@ -122,6 +156,8 @@ Para apagarlas del todo sin apagar el resto de las escrituras: `SI_MCP_SIN_PELIG
 | Síntoma | Qué pasa |
 |---------|----------|
 | «No hay sesión guardada» | Falta `npm run login`, o `SI_MCP_CONFIG_DIR` apunta a otro lado |
+| Apunta a la API equivocada | Mirá `npm run estado`: dice qué `.env` leyó y con qué URL quedó |
+| «Falta `mcp/.env`» al conectar | Corré `npm run login` primero: es el que lo crea |
 | «La sesión guardada venció» | Pasaron más de 7 días sin usarlo. `npm run login` otra vez |
 | «La API devolvió algo que no es JSON» | `SI_API_URL` mal puesta (falta `/api`) o el backend está caído |
 | No aparece una herramienta que esperabas | Usá `sistema_contexto` desde Claude: dice qué capability te falta |

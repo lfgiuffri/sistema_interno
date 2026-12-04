@@ -22,7 +22,7 @@ import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js';
 
 import { API_URL, SIN_ELICITACION, SIN_PELIGROSAS, SOLO_LECTURA, TTL_CONTEXTO_MS, log } from './config.js';
-import { construirTools, ejecutar } from './herramientas.js';
+import { catalogo, construirTools, ejecutar } from './herramientas.js';
 import { obtenerContexto } from './sesion.js';
 
 /** Huella del último set de capabilities publicado, para detectar cambios. */
@@ -121,8 +121,20 @@ const listar = async () => {
     const tools = construirTools(capabilities);
     process.stdout.write(`Usuario: ${user.username} (rol ${user.role?.label || '—'})\n`);
     process.stdout.write(`Capabilities: ${capabilities.includes('*') ? '* (todas)' : capabilities.length}\n`);
-    process.stdout.write(`Herramientas visibles: ${tools.length}\n\n`);
-    for (const t of tools) process.stdout.write(`  ${t.name}\n`);
+    process.stdout.write(`Herramientas visibles: ${tools.length}\n`);
+
+    // Por grupo: es como se eligen con SI_MCP_GRUPOS, así que es como conviene leerlas.
+    const porGrupo = new Map();
+    const grupoDe = new Map(catalogo.map(h => [h.nombre, h.grupo]));
+    for (const t of tools) {
+        const g = grupoDe.get(t.name) || '(siempre)';
+        if (!porGrupo.has(g)) porGrupo.set(g, []);
+        porGrupo.get(g).push(t.name);
+    }
+    for (const [grupo, nombres] of porGrupo) {
+        process.stdout.write(`\n${grupo} (${nombres.length})\n`);
+        for (const n of nombres) process.stdout.write(`  ${n}\n`);
+    }
 };
 
 const esListar = process.argv.includes('--listar');
