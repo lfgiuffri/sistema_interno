@@ -1,0 +1,24 @@
+{
+  "name": "sistema-interno-mcp",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Servidor MCP del Sistema Interno: expone la API como herramientas de Claude, filtradas por las capabilities del usuario.",
+  "main": "src/index.js",
+  "bin": {
+    "sistema-interno-mcp": "src/index.js"
+  },
+  "scripts": {
+    "login": "node src/login.js",
+    "estado": "node src/login.js --estado",
+    "salir": "node src/login.js --salir",
+    "start": "node src/index.js",
+    "herramientas": "node src/index.js --listar"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.2"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

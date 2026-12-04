@@ -271,16 +271,27 @@ export const createAbono = async (models, data) => {
 
 /**
  * Actualiza un abono (datos, no precio: para el precio están los flujos de actualización).
+ *
+ * `precio` se DESCARTA acá aunque venga en `data`. El único camino para cambiar un monto es
+ * `/abonos/actualizar`, que escribe en `abono_actualizaciones` con el precio anterior, el
+ * nuevo y la cotización del día. Ese historial es con lo que se audita cuánto se le cobra a
+ * cada cliente y lo que alimenta el parte de cambios para el ERP: un precio movido por este
+ * camino cambiaba la plata sin dejar una sola fila que lo explicara.
+ *
+ * El validator ya no declara `precio`, así que `matchedData` tampoco lo deja pasar. La
+ * repetición es a propósito: esta función promete en su firma que no toca el precio y tiene
+ * que seguir siendo cierto si mañana la llama otro camino que no pase por ese validator.
  * @param {object} models - Modelos de la app.
  * @param {number} id - Id a editar.
- * @param {object} data - Campos a actualizar.
+ * @param {object} data - Campos a actualizar (un `precio` que venga se ignora).
  * @returns {Promise<object|null>} El abono actualizado o null.
  */
 export const updateAbono = async (models, id, data) => {
     const abono = await models.Abono.findByPk(id);
     if (!abono) return null;
     await checkRefs(models, data);
-    await abono.update({ ...data, ...(data.formaFacturacionId !== undefined && { formaFacturacionId: data.formaFacturacionId || null }) });
+    const { precio, ...datos } = data;
+    await abono.update({ ...datos, ...(datos.formaFacturacionId !== undefined && { formaFacturacionId: datos.formaFacturacionId || null }) });
     return getAbono(models, id);
 };
 

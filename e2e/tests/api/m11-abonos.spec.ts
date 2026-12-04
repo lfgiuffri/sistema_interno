@@ -230,11 +230,10 @@ test.describe('M11: Abonos', () => {
     }), 200);
 
     // Recién DESPUÉS de facturar pasan las tres cosas que el ERP tiene que registrar.
-    await expectSuccess(await adminApi.put(`${APP_ENDPOINTS.abonos}/${aModificar.id}`, {
-      data: {
-        clienteId, servicioId, moneda: 'ARS', precio: 77000,
-        fechaInicio: '2025-01-01', periodoMeses: 6, activo: true,
-      },
+    // El precio se mueve por el flujo de actualización (el PUT ya no lo acepta: ver M11.22).
+    // 50000 + 10% = 55000, que ya es múltiplo de la centena y el redondeo no lo toca.
+    await expectSuccess(await adminApi.post(`${APP_ENDPOINTS.abonos}/actualizar`, {
+      data: { ids: [aModificar.id], porcentaje: '10', operationId: opId() },
     }), 200);
     await expectSuccess(await adminApi.patch(`${APP_ENDPOINTS.abonos}/${aDarDeBaja.id}/active`), 200);
     const recienCreado = await createAbono(adminApi, { precio: 12345 });
@@ -246,7 +245,7 @@ test.describe('M11: Abonos', () => {
     expect(mod).toBeTruthy();
     expect(mod.cambios).toContain('precio');
     expect(mod.anterior.precio).toBe(50000);
-    expect(mod.precio).toBe(77000);
+    expect(mod.precio).toBe(55000);
 
     // 2. BAJA: estaba facturado y dejó de estar vigente.
     const baja = data.bajas.find((r: { abonoId: number }) => r.abonoId === aDarDeBaja.id);
@@ -274,12 +273,9 @@ test.describe('M11: Abonos', () => {
     await expectSuccess(await adminApi.post(`${APP_ENDPOINTS.abonos}/facturar`, {
       data: { ids: [abono.id], anio: 2032, mes: 1, operationId: opId() },
     }), 200);
-    // Un cambio para tener algo que cargar en el ERP.
-    await expectSuccess(await adminApi.put(`${APP_ENDPOINTS.abonos}/${abono.id}`, {
-      data: {
-        clienteId, servicioId, moneda: 'ARS', precio: 45000,
-        fechaInicio: '2025-01-01', periodoMeses: 6, activo: true,
-      },
+    // Un cambio para tener algo que cargar en el ERP: 40000 + 10% = 44000.
+    await expectSuccess(await adminApi.post(`${APP_ENDPOINTS.abonos}/actualizar`, {
+      data: { ids: [abono.id], porcentaje: '10', operationId: opId() },
     }), 200);
 
     /** La fila del parte para este abono. */
@@ -298,21 +294,44 @@ test.describe('M11: Abonos', () => {
 
     // 🔑 Lo que hace que marcar sirva: si el abono VUELVE a cambiar, la marca caduca sola. Con
     // una marca por id, este segundo cambio quedaría tachado y no llegaría nunca al ERP.
-    await expectSuccess(await adminApi.put(`${APP_ENDPOINTS.abonos}/${abono.id}`, {
-      data: {
-        clienteId, servicioId, moneda: 'ARS', precio: 51000,
-        fechaInicio: '2025-01-01', periodoMeses: 6, activo: true,
-      },
+    await expectSuccess(await adminApi.post(`${APP_ENDPOINTS.abonos}/actualizar`, {
+      data: { ids: [abono.id], porcentaje: '10', operationId: opId() },
     }), 200);
     const otraVez = await fila();
     expect(otraVez.marcado).toBe(false);
-    expect(otraVez.precio).toBe(51000);
+    expect(otraVez.precio).toBe(48400);
 
     // Marcar de nuevo PISA la marca vieja (una por abono), y destildar la borra.
     await expectSuccess(await adminApi.post(`${APP_ENDPOINTS.abonos}/cambios/${abono.id}/marcar`), 200);
     expect((await fila()).marcado).toBe(true);
     await expectSuccess(await adminApi.delete(`${APP_ENDPOINTS.abonos}/cambios/${abono.id}/marcar`), 200);
     expect((await fila()).marcado).toBe(false);
+  });
+
+  test('M11.22 - el PUT NO cambia el precio: el monto solo se mueve por la actualización', async ({ adminApi }) => {
+    // Era un camino paralelo que cambiaba la plata sin escribir en `abono_actualizaciones`,
+    // la bitácora con la que se audita cuánto se le cobra a cada cliente. El formulario de la
+    // pantalla reenviaba el precio sin tocarlo, así que no se notaba; cualquier otro cliente
+    // de la API (el MCP, un script) podía pisarlo en silencio.
+    const abono = await createAbono(adminApi, { precio: 30000 });
+
+    const res = await adminApi.put(`${APP_ENDPOINTS.abonos}/${abono.id}`, {
+      data: {
+        clienteId, servicioId, moneda: 'ARS', precio: 999999,
+        fechaInicio: '2025-01-01', periodoMeses: 6, activo: true,
+        observaciones: 'editado sin tocar el precio',
+      },
+    });
+    // No es un 422: mandar `precio` no rompe nada, se descarta. Eso mantiene andando a
+    // cualquier cliente viejo que lo siga mandando (el formulario lo hizo hasta hoy).
+    const body = await expectSuccess(res, 200);
+    expect(Number(body.data.precio)).toBe(30000);
+    // El resto del PUT sí se aplicó: lo que se ignora es el precio, no la edición entera.
+    expect(body.data.observaciones).toBe('editado sin tocar el precio');
+
+    // Y no inventó una fila de historial para justificar un cambio que no pasó.
+    const hist = await expectSuccess(await adminApi.get(`${APP_ENDPOINTS.abonos}/${abono.id}/actualizaciones`), 200);
+    expect(hist.data).toHaveLength(0);
   });
 
   test('M11.20 - marcar exige `abonos:update`: con solo lectura no se puede tachar', async ({ authedApi }) => {

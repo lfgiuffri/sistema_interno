@@ -100,6 +100,9 @@ async function save(): Promise<void> {
     descripcion: form.value.descripcion.trim() || undefined,
     observaciones: form.value.observaciones.trim() || undefined,
   }
+  // En edición el precio no viaja: el PUT ya no lo acepta (se cambia por «Actualizar
+  // precio», que deja historial). Mandarlo igual sería ruido para quien lea el tráfico.
+  if (isEdit.value) delete payload.precio
   const r = await abonosStore.save(payload, isEdit.value ? id.value : undefined)
   if (!r.ok) { formError.value = r.message; return }
   toast.success(isEdit.value ? 'Abono actualizado' : 'Abono creado')
@@ -185,8 +188,15 @@ onMounted(async () => {
             </div>
             <div>
               <label class="ds-label" for="ab-precio">Precio</label>
-              <input id="ab-precio" v-model="form.precio" class="ds-input font-mono" type="number" min="0" step="0.01" required />
-              <p v-if="isEdit" class="ds-hint">Para aumentos usá «Actualizar precio» (queda en el historial).</p>
+              <input
+                id="ab-precio" v-model="form.precio" class="ds-input font-mono" type="number"
+                min="0" step="0.01" required :disabled="isEdit"
+                :class="isEdit && 'opacity-60 cursor-not-allowed'"
+              />
+              <p v-if="isEdit" class="ds-hint">
+                El precio se cambia con «Actualizar precio», que lo deja en el historial.
+                Editarlo acá no haría nada: el backend lo ignora.
+              </p>
             </div>
             <div>
               <label class="ds-label" for="ab-periodo">Actualizar cada (meses)</label>

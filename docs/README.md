@@ -29,6 +29,7 @@ App de administración de Positive Media: **single-tenant**, modular (backend No
 | [responsive.md](responsive.md) | cómo auditar el responsive (scripts que miden, no miran) + las reglas que salieron de auditar las 37 vistas en celular |
 | [sql/](sql/) | scripts SQL sueltos para actualizar a mano una base ya en producción (alternativa al runner de migraciones) |
 | [migracion-legado.md](migracion-legado.md) | migración de DATOS del sistema PHP legado (`npm run migrar_legado`): mapeo de tablas, permisos → capabilities, usuarios y contraseñas |
+| [mcp.md](mcp.md) | **servidor MCP** (`mcp/`): trabajar con el sistema desde Claude. Filtrado de herramientas por capability, por qué stdio y no HTTP, y cómo las operaciones peligrosas exigen la confirmación de una persona (preview real + elicitación + token atado al payload) |
 | [deploy-aws.md](deploy-aws.md) | **runbook de producción**: instancia de **AWS Lightsail** de cero, MySQL 8, systemd, nginx + certbot (app y portal), restauración del dump, backups a S3 (Lightsail no admite rol IAM) y watchdog externo |
 
 ## Decisiones de arquitectura (ADRs)

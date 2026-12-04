@@ -113,7 +113,7 @@ export const buildOpenApiSpec = () => ({
         '/abonos/resumen': { get: op('Tiles del listado: activos, total mensual, próximos, vencidos', 'Abonos', auth) },
         '/abonos/{id}': {
             get: op('Un abono con días de actualización calculados', 'Abonos', auth),
-            put: op('Editar abono (el precio va por /actualizar)', 'Abonos', auth),
+            put: op('Editar abono. NO acepta `precio`: un precio que venga en el body se DESCARTA (el validator no lo declara y `matchedData` lo filtra). El monto solo se mueve por /abonos/actualizar, que deja la fila en `abono_actualizaciones` con el precio anterior, el nuevo y la cotización del día', 'Abonos', auth),
             delete: op('Eliminar abono (las facturaciones históricas se conservan)', 'Abonos', auth)
         },
         '/abonos/{id}/active': { patch: op('Activar/desactivar abono', 'Abonos', auth) },

@@ -35,9 +35,35 @@ export const validateCreate = [
     validator
 ];
 
+/**
+ * ¿Esta regla de express-validator aplica a ese campo del body?
+ *
+ * Se usa para derivar la edición del alta sin duplicar la lista de campos: filtrar por
+ * POSICIÓN en el arreglo se rompe en silencio en cuanto alguien agrega un campo en el medio.
+ * @param {object} regla - Cadena de express-validator.
+ * @param {string} campo - Nombre del campo.
+ * @returns {boolean} true si la regla es de ese campo.
+ */
+const esReglaDe = (regla, campo) => regla?.builder?.fields?.includes(campo)
+    || regla?.fields?.includes(campo);
+
+/**
+ * Edición de un abono: los MISMOS campos que el alta MENOS el precio.
+ *
+ * El precio se cambia por `/abonos/actualizar`, que escribe en `abono_actualizaciones` —la
+ * bitácora con la que se audita cuánto se le cobra a cada cliente— y registra la cotización
+ * del día. Dejarlo acá lo convertía en un camino paralelo que cambiaba el monto SIN dejar
+ * rastro: el formulario de la pantalla reenvía el precio sin tocarlo, así que nadie lo veía,
+ * pero cualquier otro cliente de la API (el MCP, un script) podía pisarlo en silencio.
+ *
+ * El corte vive acá y no solo en el service porque `matchedData` es la lista blanca real: lo
+ * que no está declarado no llega al controller. `updateAbono` igual lo descarta por las
+ * dudas, para que su contrato se sostenga solo.
+ */
 export const validateUpdate = [
     param('id').isInt({ min: 1 }),
-    ...validateCreate
+    ...validateCreate.filter(regla => regla !== validator && !esReglaDe(regla, 'precio')),
+    validator
 ];
 
 /** ids[] + operationId comunes de los flujos preview/aplicar. */

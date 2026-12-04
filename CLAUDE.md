@@ -18,6 +18,7 @@ Permisos por **capabilities granulares** (`modulo:accion`).
 | Backend | Node.js ESM · Express · Sequelize 6 · MariaDB/MySQL | 3010 | `backend/` |
 | Frontend | Vue 3 · Ionic · Vite · Capacitor · Pinia · Tailwind | 8100 | `frontend/` |
 | E2E | Playwright (api / ui / websocket) | — | `e2e/` |
+| MCP | Servidor MCP (stdio) para operar el sistema desde Claude | — | `mcp/` |
 
 ## Comandos esenciales
 
@@ -34,6 +35,10 @@ cd frontend && npm run build    # vue-tsc + vite build (debe quedar VERDE)
 
 # E2E (requiere backend + frontend corriendo)
 cd e2e && npm test
+
+# MCP (trabajar con el sistema desde Claude)
+cd mcp && npm install && SI_API_URL=http://localhost:3000/api npm run login
+cd mcp && npm run herramientas   # qué herramientas ve ESTE usuario (auditar un rol)
 ```
 
 Docs interactivas: `http://localhost:3010/api/docs` (Scalar) · spec: `/api/openapi.json`.
@@ -302,6 +307,21 @@ Paginación en `meta` (helper `Paginate`). Validación: express-validator → 42
   congela (precio, moneda, cliente, servicio): cambiar la forma de facturación o la
   descripción NO se detecta — haría falta sumarlas a `facturaciones` y recién serviría desde
   la próxima facturación.
+  **El precio de un abono NO se toca por el PUT** (2026-12-04): `PUT /abonos/:id` aplicaba
+  `data` completo, `precio` incluido, así que cambiaba el monto SIN escribir en
+  `abono_actualizaciones` —la bitácora con la que se audita cuánto se le cobra a cada cliente
+  y la que alimenta el parte de cambios para el ERP—. No se notaba porque el formulario
+  reenviaba el precio sin tocarlo, pero cualquier otro cliente de la API (el MCP, un script)
+  podía pisarlo en silencio. Ahora el corte está en DOS lugares a propósito: el validator de
+  edición no declara `precio` (y `matchedData` es la lista blanca real, así que no llega al
+  controller) y `updateAbono` lo descarta igual, para que su contrato —que su JSDoc ya
+  prometía— se sostenga solo si mañana la llama otro camino. **No es un 422**: mandar `precio`
+  no rompe nada, se ignora, así cualquier cliente viejo que lo siga mandando sigue andando.
+  En el frontend el input quedó **deshabilitado en edición**: un campo editable cuyo valor el
+  servidor tira es peor que uno que no se puede tocar. El único camino al monto sigue siendo
+  «Actualizar precio». Lo cubre **M11.22**, y M11.17/M11.19 pasaron a mover el precio por el
+  flujo real en vez de por el PUT.
+
 - ✅ **Fase 3** — proyectos + cobranzas: módulo `proyectos` (5 estados + 5 fechas de ciclo de
   vida independientes — solo `fechaEstimadaEntrega` alimenta alertas, ventana 5 días; cerrados
   al final del listado), cuotas SIEMPRE en USD con tope = presupuesto→USD (0 = sin tope),
@@ -866,6 +886,64 @@ usan `actionTracking` y `responseManager`; la migración `0010` limpió lo hist�
 `updateTareaCompleta` hacía `estado: data.estado || 'abierta'`: un PUT sin estado **reabría la
 tarea en silencio**, que con incidencias cableadas habría reabierto reclamos y mandado mails por
 un renombre.
+
+## Servidor MCP (2026-12-04)
+
+`mcp/` — paquete aparte (como `e2e/`, no se despliega) que expone la API como herramientas de
+Claude. Doc completa en `docs/mcp.md`.
+
+- **El MCP actúa como una PERSONA, nunca como el sistema**: no hay llave de servicio, usa la
+  cuenta y el rol de quien lo corre. Lo que puede hacer es lo mismo que esa persona entrando
+  por la pantalla.
+- **Dos capas que no son lo mismo**: la VISIBILIDAD (`mcp/src/permisos.js` filtra el catálogo
+  contra las `capabilities` de `GET /me` — sin `abonos:read` no existe ninguna herramienta de
+  abonos) y la AUTORIZACIÓN (`requireCapability` del backend, que es la que manda). Medido:
+  un rol con `*` ve 78 herramientas; uno con `tareas:read` + `sitios:read` ve 12.
+  ⚠️ `permisos.js` es una **copia literal** de `roleHasCapability`: si la regla del backend
+  cambia hay que tocar las dos en el mismo commit, o aparecen herramientas que siempre dan 403.
+- **Revocar un permiso se nota en la sesión ABIERTA**: el servidor declara `tools.listChanged`,
+  releé `/me` cada 60 s y manda `notifications/tools/list_changed`. Sin ese latido habría que
+  reiniciar Claude, porque un cliente con la lista cacheada no la vuelve a pedir solo. Un 403
+  también invalida el cache.
+- **stdio y no un endpoint HTTP en el backend**: no agrega superficie pública (ya hay dos
+  frentes de auth, la app y el portal), el access token dura 15 min —así que un header fijo en
+  la config del cliente no serviría— y las credenciales no salen de la máquina. El costo es
+  que no se puede usar desde claude.ai; si hiciera falta, el catálogo y el filtro se reusan.
+- **Credenciales**: `npm run login` guarda el REFRESH token en `~/.config/sistema-interno-mcp/`
+  con permisos 0600. ⚠️ `/auth/refresh` ROTA el token y el servidor reescribe el archivo cada
+  vez: sin eso la sesión se corta sola a la semana.
+- **Catálogo CURADO, no generado**: 95 herramientas sobre 221 endpoints, 41 que escriben y
+  **14 PELIGROSAS** (SQL masivo y deploy de FullGlass, cambio de rama, aprobar el canario,
+  facturación mensual, actualización masiva de precios y de sueldos, aumentos programados).
+  Siguen afuera todos los DELETE y la escritura de la grilla de planificación.
+  `SI_MCP_SOLO_LECTURA=1` apaga las 41 que escriben; `SI_MCP_SIN_PELIGROSAS=1` solo las 14.
+- ⚠️ **Las peligrosas exigen confirmación de una PERSONA, y eso tiene un porqué**: un paso de
+  confirmación que el modelo pueda cumplir solo (llamar a «confirmar» y después a «ejecutar»)
+  es decoración. Las tres piezas, en `mcp/src/confirmacion.js`: (1) **vista previa obligatoria**
+  que llama al preview QUE EL SISTEMA YA TIENE (`/facturar/preview`, `/actualizar/preview`,
+  `/trabajos/analizar`), no a una advertencia genérica; (2) **elicitación** — `elicitInput`
+  manda la pregunta al cliente MCP, que se la muestra a la persona, y la respuesta NO pasa por
+  el modelo; (3) **token atado al hash de los campos clave**, 10 minutos y un solo uso, que
+  cierra el hueco de «previsualizar algo inofensivo y ejecutar otra cosa». Si el cliente no
+  sabe elicitar, la operación se NIEGA (`SI_MCP_SIN_ELICITACION=1` lo levanta, y ahí deja de
+  ser una confirmación humana).
+- El **`operationId`** de facturar/actualizar nace en el PREVIEW y viaja dentro del token: el
+  modelo no puede inventar uno distinto para forzar una segunda aplicación, y reintentar tras
+  un corte de red no duplica.
+- ⚠️ **`fullglass_canario_aprobar` solo es aceptable gracias a la elicitación**: aprobar es
+  decidir que el SQL se aplique a TODAS las bases restantes, y el canario existe para que una
+  persona mire el resultado sobre UNA antes de seguir. La elicitación le muestra ese resultado
+  base por base. Si alguna vez se saca la elicitación, hay que sacar también esta herramienta.
+- `capabilityAlguna` en el catálogo = alcanza con UNA de la lista; espeja a `puedeAlguna` del
+  controller de mantenimiento (el historial de trabajos mezcla SQL y deploy).
+- ⚠️ **Los PUT son REEMPLAZO COMPLETO** en clientes, abonos, proyectos, tareas, empleados y
+  sitios: su `validateUpdate` reusa `validateCreate`, así que valida como un alta y lo que no
+  se manda se pisa. El catálogo los marca requeridos y avisa que hay que leer primero.
+- `abonos` ERA la excepción y se arregló (ver «El precio de un abono» más abajo).
+- ⚠️ **stdout es del protocolo**: un `console.log` suelto rompe el JSON-RPC. Todo diagnóstico
+  va por `log()` de `mcp/src/config.js`, que escribe en stderr.
+- `npm run herramientas` lista lo que ve la cuenta logueada: es la forma de contestar «¿qué va
+  a ver Fulano?» sin abrir Claude.
 
 ## Panel vs Estadísticas (2026-08-12)
 
