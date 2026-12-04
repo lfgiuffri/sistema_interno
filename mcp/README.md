@@ -71,6 +71,7 @@ npm run estado        # ¿la sesión sigue válida? ¿con qué usuario y rol? ¿
 npm run herramientas  # qué herramientas vas a ver en Claude
 npm run salir         # borrar las credenciales
 npm run login         # volver a iniciar sesión
+npm run actualizar    # traer la última versión del cliente
 ```
 
 ### Cambiar de API
@@ -126,6 +127,35 @@ Si preferís editarlo a mano, es esto (también sin `env`):
   }
 }
 ```
+
+## Actualizarlo
+
+El catálogo de herramientas vive en el cliente, así que una copia vieja no conoce las
+herramientas nuevas ni los cambios de reglas. El MCP **se da cuenta solo y avisa**:
+
+- al arrancar, en el log;
+- en `npm run estado`;
+- y dentro de `sistema_contexto`, así que si le preguntás a Claude te lo va a decir.
+
+Actualizar es un comando, y **no vuelve a pedirte la contraseña**:
+
+```bash
+cd ~/sistema-interno-mcp
+npm run actualizar
+```
+
+Tu `.env` y tu sesión quedan como estaban: el paquete no los contiene, así que no los toca.
+Después reiniciá Claude para que tome las herramientas nuevas.
+
+> Si instalaste clonando el repositorio, se actualiza con `git pull` y el comando te lo dice.
+
+### Por qué no se actualiza solo
+
+El agente de monitoreo sí lo hace, y ahí está bien: corre en un VPS de la empresa que la app
+ya puede comandar. Este corre en **tu computadora**. Dejar que el servidor reemplace código
+ahí convierte un servidor comprometido en ejecución de código en las máquinas de todo el
+equipo — llaves SSH, archivos personales, credenciales de otras cosas. Es un salto de alcance
+que no compensa ahorrarse un comando.
 
 ## Configuración: `mcp/.env`
 
@@ -222,3 +252,4 @@ Para apagarlas del todo sin apagar el resto de las escrituras: `SI_MCP_SIN_PELIG
 | «Este cliente MCP no sabe pedirle una confirmación a una persona» | El cliente no declara `elicitation`. Hacé esa operación desde la pantalla, o leé arriba qué implica `SI_MCP_SIN_ELICITACION=1` |
 | «Lo que se quiere ejecutar NO es lo que se previsualizó» | Cambió algún valor entre el preview y la ejecución. Volvé a correr el preview con los valores definitivos |
 | «El token de confirmación no existe» | Venció (10 min), ya se usó, o no se corrió el preview |
+| Falta una herramienta que te dijeron que existe | Tu copia quedó vieja: `npm run actualizar` |

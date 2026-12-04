@@ -17,6 +17,7 @@
  */
 
 import { randomUUID } from 'crypto';
+import { revisarActualizacion } from './actualizacion.js';
 import catalogo from './catalogo/index.js';
 import { ErrorApi, llamar } from './api.js';
 import { GRUPOS_ACTIVOS, SIN_PELIGROSAS, SOLO_LECTURA } from './config.js';
@@ -114,6 +115,9 @@ const api = async (metodo, path, opciones = {}) =>
  */
 const informeContexto = async () => {
     const { user, capabilities, modules } = await obtenerContexto(true);
+    // El aviso de versión viaja acá porque es el único canal que el MODELO lee: el log de
+    // arranque va a stderr y nadie lo mira. Si falla, se sigue sin él.
+    const actualizacion = await revisarActualizacion().catch(() => null);
     const esAdmin = capabilities.includes('*');
 
     // Agrupadas y no en una lista plana: con más de 120 herramientas, «cuáles tengo de
@@ -132,6 +136,10 @@ const informeContexto = async () => {
         esAdministrador: esAdmin,
         soloLectura: SOLO_LECTURA,
         peligrosasApagadas: SIN_PELIGROSAS,
+        ...(actualizacion?.estado === 'desactualizado'
+            ? { avisoActualizacion: `⚠️ Este cliente MCP quedó viejo (${actualizacion.cambio}). `
+                + 'Decile a la persona que corra `npm run actualizar` en la carpeta donde lo instaló: puede que falten herramientas nuevas.' }
+            : {}),
         capabilities: esAdmin ? ['* (todas)'] : capabilities,
         modulosCargados: modules.map(m => m.key),
         herramientasDisponibles: disponibles,

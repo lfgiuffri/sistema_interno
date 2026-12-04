@@ -64,6 +64,38 @@ Lo verifica el test **M25.5**.
 desde `build/`, así que la distancia hasta la raíz no es la misma que en desarrollo). Si no la
 encuentra, las tres rutas responden 503 diciendo exactamente eso.
 
+### Actualizar: avisa, no se autoactualiza
+
+El catálogo vive en el cliente, así que una copia instalada hace meses no conoce las
+herramientas nuevas. `actualizacion.js` compara el **sha256** del paquete que el servidor
+anuncia (`/api/mcp/version`) contra el que quedó anotado en `.instalado.json` al instalar.
+
+Se compara el hash y **no el número de versión**: el paquete se arma del fuente desplegado,
+así que cambia aunque nadie se acuerde de tocar el `version` del `package.json`. Un paso
+manual que alguien olvida es un aviso que nunca aparece. ⚠️ Corolario: el número casi nunca
+cambia, así que el mensaje dice «misma versión pero el código cambió» en vez de
+«1.0.0 → 1.0.0», que se lee como un bug.
+
+El aviso sale por los tres lugares donde alguien mira: el log de arranque, `npm run estado` y
+—el que importa— **`sistema_contexto`**, que es el único canal que el MODELO lee y por lo tanto
+el único que llega al usuario sin que vaya a buscarlo.
+
+`npm run actualizar` descarga, **verifica el hash anunciado y la forma del tarball antes de
+tocar un solo archivo**, extrae y corre `npm install`. No vuelve a pedir la contraseña: usa el
+refresh token que ya está. `.env`, `node_modules` y las credenciales no viajan en el paquete,
+así que la configuración y la sesión sobreviven.
+
+⚠️ **Por qué NO se autoactualiza, a diferencia del agente.** El agente de monitoreo sí lo hace
+y ahí está bien: corre en un VPS de la empresa que la app ya puede comandar vía deploy, así
+que —como dice su propia doc— «no agrega confianza nueva». Acá sí la agrega, y mucha: el MCP
+corre en la computadora **personal** de cada persona. Dejar que el servidor reemplace código
+ahí convierte un servidor comprometido en ejecución de código en todas las máquinas del
+equipo, con llaves SSH y credenciales de otras cosas al alcance. El ahorro —un comando— no
+paga ese salto de alcance.
+
+⚠️ Una copia del repositorio (sin `.instalado.json`) reporta `estado: 'repositorio'` y manda a
+`git pull`: bajarle el `.tgz` encima le pisaría archivos versionados.
+
 ### Lo que no se puede evitar
 
 Una terminal en la máquina propia, una vez. Un servidor MCP *stdio* es un programa que el

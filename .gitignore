@@ -10,6 +10,7 @@ backend/.env
 frontend/.env
 frontend/.env.production
 mcp/.env
+mcp/.instalado.json
 
 # Firebase credentials (NEVER commit)
 backend/.firebase-service-account.json

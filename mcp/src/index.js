@@ -21,6 +21,7 @@ import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js';
 
+import { avisarSiDesactualizado } from './actualizacion.js';
 import { API_URL, SIN_ELICITACION, SIN_PELIGROSAS, SOLO_LECTURA, TTL_CONTEXTO_MS, log } from './config.js';
 import { catalogo, construirTools, ejecutar } from './herramientas.js';
 import { obtenerContexto } from './sesion.js';
@@ -104,6 +105,10 @@ const main = async () => {
 
     // Después del handshake ya se sabe si el cliente sabe preguntarle a una persona. Es la
     // primera cosa que uno quiere ver en el log cuando una operación peligrosa se niega.
+    // En segundo plano: avisar si el cliente quedó viejo no puede demorar el arranque ni
+    // romperlo si el servidor no contesta.
+    avisarSiDesactualizado().catch(() => {});
+
     const elicita = !!server.getClientCapabilities()?.elicitation;
     log(elicita
         ? 'el cliente sabe pedir confirmación a una persona (elicitation): las operaciones peligrosas están habilitadas'

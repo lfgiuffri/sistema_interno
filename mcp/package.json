@@ -12,6 +12,7 @@
     "login": "node src/login.js",
     "conectar": "node src/conectar.js",
     "conectar:desktop": "node src/conectar.js --desktop",
+    "actualizar": "node src/actualizar.js",
     "estado": "node src/login.js --estado",
     "salir": "node src/login.js --salir",
     "herramientas": "node src/index.js --listar",

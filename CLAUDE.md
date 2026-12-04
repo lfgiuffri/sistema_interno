@@ -925,6 +925,20 @@ Claude. Doc completa en `docs/mcp.md`.
   ⚠️ El prefijo **`package/`** no es cosmético: el instalador extrae con `--strip-components=1`
   (convención de npm) y sin prefijo eso se come el `package.json`. El servicio VERIFICA el
   `tar -tzf` antes de servir, porque un `tar` sin `--transform` (macOS) devuelve 0 igual.
+- **El cliente AVISA que quedó viejo, pero NO se autoactualiza** (`mcp/src/actualizacion.js`):
+  compara el sha256 que anuncia `/mcp/version` contra el de `.instalado.json`, y avisa por el
+  log de arranque, `npm run estado` y —el que importa— **`sistema_contexto`**, el único canal
+  que el MODELO lee. Actualizar es `npm run actualizar`, que no vuelve a pedir la contraseña
+  (usa el refresh token) y verifica hash y forma del tarball ANTES de tocar un archivo; `.env`
+  y credenciales no están en el paquete, así que sobreviven.
+  ⚠️ **A diferencia del agente, acá NO se autoactualiza y es deliberado**: el agente corre en
+  un VPS que la app ya puede comandar («no agrega confianza nueva»), pero el MCP corre en la
+  computadora PERSONAL de cada uno — autoactualizar convertiría un servidor comprometido en
+  ejecución de código en todas las máquinas del equipo. No paga.
+  ⚠️ Se compara el HASH y no el `version`: el paquete se arma del fuente, así que cambia aunque
+  nadie toque el número. Por eso el mensaje dice «misma versión pero el código cambió» y no
+  «1.0.0 → 1.0.0», que se lee como un bug. Una copia del repo (sin `.instalado.json`) manda a
+  `git pull`.
   ⚠️ El servidor necesita el **repo completo**, no solo `backend/`: `ubicarPaquete()` prueba
   varias rutas relativas porque en producción el backend corre compilado desde `build/`.
   Si no la encuentra, las rutas dan 503 diciéndolo.

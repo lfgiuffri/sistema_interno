@@ -109,7 +109,7 @@ const asegurarEnv = async () => {
  * @param {object} mods - Módulos ya importados.
  * @returns {Promise<void>}
  */
-const estado = async ({ API_URL, ARCHIVO_CREDENCIALES, leerCredenciales, obtenerContexto }) => {
+const estado = async ({ API_URL, ARCHIVO_CREDENCIALES, leerCredenciales, obtenerContexto, revisarActualizacion }) => {
     console.log(`Configuración: ${existsSync(ARCHIVO_ENV) ? ARCHIVO_ENV : '(sin .env: se usan los defaults)'}`);
     console.log(`API:           ${API_URL}`);
     const guardadas = leerCredenciales();
@@ -126,6 +126,11 @@ const estado = async ({ API_URL, ARCHIVO_CREDENCIALES, leerCredenciales, obtener
     } catch (e) {
         console.log(`\nSesión NO válida: ${e.message}`);
     }
+
+    const act = await revisarActualizacion().catch(() => null);
+    if (act?.estado === 'desactualizado') console.log(`\n⚠️ ${act.detalle}\n   (${act.cambio})`);
+    else if (act?.estado === 'al-dia') console.log(`\nCliente MCP: ${act.instalada} (al día).`);
+    else if (act?.estado === 'repositorio') console.log('\nCliente MCP: copia del repositorio (se actualiza con `git pull`).');
 };
 
 /**
@@ -166,10 +171,10 @@ const main = async () => {
     // ahí sorprende, y encima colgaría si se los corre sin terminal interactiva.
     if (!salir && !verEstado) await asegurarEnv();
 
-    const [config, credenciales, sesion] = await Promise.all([
-        import('./config.js'), import('./credenciales.js'), import('./sesion.js')
+    const [config, credenciales, sesion, actualizacion] = await Promise.all([
+        import('./config.js'), import('./credenciales.js'), import('./sesion.js'), import('./actualizacion.js')
     ]);
-    const mods = { ...config, ...credenciales, ...sesion };
+    const mods = { ...config, ...credenciales, ...sesion, ...actualizacion };
 
     if (salir) {
         console.log(mods.borrarCredenciales() ? 'Sesión cerrada: credenciales borradas.' : 'No había credenciales guardadas.');

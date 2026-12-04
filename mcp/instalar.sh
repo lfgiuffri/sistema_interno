@@ -110,6 +110,15 @@ else
       fs.writeFileSync(".env",t);' "$API"
 fi
 
+# De qué paquete salió esta instalación. Es lo que después permite avisar que quedó vieja
+# (`npm run actualizar`) y distinguirla de una copia sacada del repositorio, que se actualiza
+# con git y no bajándole el .tgz encima.
+export OBTENIDO ESPERADO
+node -e '
+  const fs=require("fs");
+  const v=JSON.parse(fs.readFileSync("package.json","utf8")).version;
+  fs.writeFileSync(".instalado.json", JSON.stringify({version:v,sha256:process.env.ESPERADO||process.env.OBTENIDO,instaladoAt:new Date().toISOString()},null,2)+"\n");'
+
 # ── Credenciales ─────────────────────────────────────────────────────────────
 mkdir -p "$CRED_DIR"; chmod 700 "$CRED_DIR"
 export REFRESH API QUIEN CRED_DIR
