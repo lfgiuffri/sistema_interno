@@ -541,5 +541,73 @@ export default [
         path: '/mantenimiento/servidores/{id}/sitios',
         entrada: { id: id('Id del servidor.') },
         requeridos: ['id']
+    },
+    {
+        nombre: 'fullglass_config_bd',
+        capability: 'servidores:bd-config',
+        escribe: true,
+        peligrosa: true,
+        advertencia: 'Define QUÉ CARPETA recorre el agente para encontrar los clientes de ese servidor. '
+            + 'Apuntarla mal hace que el SQL masivo corra contra el conjunto equivocado de bases — o contra '
+            + 'ninguna, y ahí el error es silencioso. `claveRama` es la key del config_site.php de la que el '
+            + 'agente lee la rama de cada cliente: cambiarla deja la columna «Rama» en blanco en todo el '
+            + 'servidor.',
+        descripcion: 'Configura dónde busca el agente los clientes de un servidor FullGlass. Capability PROPIA (`servidores:bd-config`), separada de `servidores:update`: estos campos NO se pueden tocar por el PUT del servidor aunque se manden. Pide confirmación de la persona.',
+        metodo: 'PUT',
+        path: '/mantenimiento/servidores/{id}/config-bd',
+        entrada: {
+            id: id('Id del servidor.'),
+            rutaSitios: texto('Carpeta que recorre el agente buscando clientes (ej. /home).'),
+            claveRama: texto('Key del config_site.php donde está la rama. Default: branch.')
+        },
+        requeridos: ['id', 'rutaSitios'],
+        contexto: async (args, api) => {
+            try { return { servidor: await api('GET', `/mantenimiento/servidores/${args.id}`) }; }
+            catch (e) { return { error: e.message }; }
+        },
+        resumir: (_d, a, ctx) => {
+            const sv = ctx?.servidor || {};
+            return [
+                `Servidor: ${sv.nombre || `id ${a.id}`}`,
+                sv.rutaSitios ? `Carpeta actual: ${sv.rutaSitios}` : '(sin carpeta configurada)',
+                `Carpeta nueva:  ${a.rutaSitios}`,
+                a.claveRama ? `Clave de rama: ${a.claveRama}` : '',
+                '\n⚠️ Define contra qué bases va a correr el SQL masivo de este servidor.'
+            ].filter(Boolean).join('\n');
+        }
+    },
+    {
+        nombre: 'fullglass_config_deploy',
+        capability: 'servidores:deploy-config',
+        escribe: true,
+        peligrosa: true,
+        advertencia: '🔴 Estos comandos CORREN COMO ROOT en el VPS del cliente. Quien los edita puede hacer '
+            + 'cualquier cosa ahí adentro — por eso configurarlos es una capability distinta de ejecutarlos. '
+            + 'Leé el comando carácter por carácter antes de confirmar.',
+        descripcion: 'Configura los comandos de deploy y de cambio de rama de un servidor FullGlass. `comandoCambiarRama` es un OVERRIDE opcional: por defecto la app usa el script que ella misma distribuye. Los marcadores {sitio} y {rama} se entrecomillan al resolver. Capability PROPIA (`servidores:deploy-config`). Pide confirmación de la persona.',
+        metodo: 'PUT',
+        path: '/mantenimiento/servidores/{id}/config-deploy',
+        entrada: {
+            id: id('Id del servidor.'),
+            comandoDeployProd: texto('Comando para desplegar producción.'),
+            comandoDeployDev: texto('Comando para desplegar desarrollo.'),
+            comandoCambiarRama: texto('Override del script de cambio de rama. Marcadores {sitio} y {rama}. Vacío = usa el que distribuye la app.')
+        },
+        requeridos: ['id'],
+        contexto: async (args, api) => {
+            try { return { servidor: await api('GET', `/mantenimiento/servidores/${args.id}`) }; }
+            catch (e) { return { error: e.message }; }
+        },
+        resumir: (_d, a, ctx) => {
+            const sv = ctx?.servidor || {};
+            const linea = (etiqueta, v) => (v === undefined ? '' : `${etiqueta}: ${v || '(se vacía)'}`);
+            return [
+                `Servidor: ${sv.nombre || `id ${a.id}`}`,
+                '\nComandos que van a correr COMO ROOT en ese VPS:',
+                linea('  producción ', a.comandoDeployProd),
+                linea('  desarrollo ', a.comandoDeployDev),
+                linea('  cambio rama', a.comandoCambiarRama)
+            ].filter(Boolean).join('\n');
+        }
     }
 ];

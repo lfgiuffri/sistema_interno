@@ -16,6 +16,7 @@
     "estado": "node src/login.js --estado",
     "salir": "node src/login.js --salir",
     "herramientas": "node src/index.js --listar",
+    "auditar": "node auditar-cobertura.mjs",
     "start": "node src/index.js"
   },
   "dependencies": {
@@ -28,6 +29,7 @@
     "src",
     ".env.example",
     "README.md",
-    "instalar.sh"
+    "instalar.sh",
+    "auditar-cobertura.mjs"
   ]
 }

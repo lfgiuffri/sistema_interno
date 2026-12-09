@@ -64,6 +64,7 @@ export const APP_ENDPOINTS = {
   facturaciones: 'abonos/facturaciones',
   appConfig: 'app-config',
   mcp: 'mcp',
+  xubio: 'xubio',
   dashboard: 'dashboard',
   estadisticas: 'dashboard/estadisticas',
   documentacion: 'documentacion',

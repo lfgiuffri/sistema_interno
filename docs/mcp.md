@@ -209,9 +209,9 @@ resolución; romperlo haría que el `.env` deje de encontrarse según desde dón
 ## Operaciones peligrosas: cómo se confirman
 
 El catálogo es curado, no generado: de los **221 endpoints** con capability del sistema hay
-**125 herramientas** repartidas en seis grupos. No es solo una cuestión de tamaño (ningún cliente MCP maneja 221 tools).
+**228 herramientas** repartidas en seis grupos. No es solo una cuestión de tamaño (ningún cliente MCP maneja 221 tools).
 
-De esas, **19 están marcadas como PELIGROSAS**: SQL masivo y deploy de FullGlass, cambio de
+De esas, **52 están marcadas como PELIGROSAS**: SQL masivo y deploy de FullGlass, cambio de
 rama, aprobación del canario, facturación mensual, actualización masiva de precios de abonos,
 actualización y aumentos programados de sueldos, y **las cinco que cambian quién puede qué**
 (crear y editar usuarios, crear y editar roles, crear un webhook). Ninguna se ejecuta sin que
@@ -279,8 +279,8 @@ evitar.
 
 | Variable | Qué apaga |
 |----------|-----------|
-| `SI_MCP_SIN_PELIGROSAS=1` | Las 19 peligrosas. Deja el resto de las escrituras (cargar una tarea, editar un cliente) |
-| `SI_MCP_SOLO_LECTURA=1` | Las 56 que escriben, peligrosas incluidas |
+| `SI_MCP_SIN_PELIGROSAS=1` | Las 52 peligrosas (todos los borrados incluidos). Deja el resto de las escrituras (cargar una tarea, editar un cliente) |
+| `SI_MCP_SOLO_LECTURA=1` | Las 143 que escriben, peligrosas incluidas |
 | `SI_MCP_GRUPOS=trabajo,negocio` | Todo lo que no sea de esos grupos. Vacío = todos |
 | `SI_MCP_SIN_ELICITACION=1` | ⚠️ Al revés: **permite** las peligrosas sin confirmación humana |
 
@@ -454,9 +454,48 @@ npm run herramientas  # qué herramientas ve ESTE usuario (auditar un rol sin ab
 `npm run herramientas` es la forma de contestar «¿qué va a ver Fulano?»: se corre con su
 cuenta y se lee la lista.
 
-## Qué queda afuera
+## Cobertura: 100 %, y cómo se mantiene
 
-Todos los `DELETE` (abonos, clientes, proyectos, tareas, documentos, usuarios, roles, espacios,
-suscripciones de webhook) y la escritura de la grilla de planificación de sueldos. Borrar en
-masa desde un chat, donde el alcance real de un filtro no se ve, es la forma más barata de
-perder trabajo ajeno.
+El catálogo cubre **todas** las rutas del backend salvo 13, cada una con su motivo.
+
+⚠️ **Esto se perdió una vez y hay que entender por qué.** El catálogo es CURADO a mano, y eso
+se desactualiza en silencio: se agrega un endpoint, nadie agrega la herramienta, y el agujero
+recién aparece el día que alguien le pide a Claude algo que no puede hacer. Pasó con
+`sitios_crear` (2026-12-09) — y al medirlo faltaban **116 rutas**, no una.
+
+La respuesta no fue agregar esa herramienta: fue escribir **`mcp/auditar-cobertura.mjs`**
+(`npm run auditar`), que cruza las rutas contra el catálogo en las **dos** direcciones, porque
+fallan distinto:
+
+- **rutas sin herramienta** → funcionalidad que el MCP no puede hacer;
+- **herramientas con un path inexistente** → un 404 que el modelo no sabe interpretar. Un typo
+  en el catálogo no lo detecta ningún test: el catálogo es *data*, no código que se ejecute.
+  Encontró uno real al estrenarse (`sueldos_cuentas_ver`: el módulo sueldos no tiene `GET
+  /cuentas/:id`, y el generador de ABM lo había asumido).
+
+Sale con código distinto de 0 si hay algo no previsto, así que sirve como chequeo en CI.
+
+### Las 13 excluidas
+
+| Qué | Por qué |
+|-----|---------|
+| 12 rutas de archivos (subir, bajar, borrar adjuntos) | Subir es `multipart/form-data` y bajar devuelve binario. Una herramienta MCP intercambia JSON: no es política, no entra por ahí |
+| `PUT /xubio/credenciales` | Un Client Secret escrito en un chat queda en la conversación. Se carga desde la pantalla; desconectar sí está |
+
+La lista vive en `EXCLUIDAS` dentro del auditor, con el motivo al lado. Que estén ahí es la
+diferencia entre «falta» y «se decidió» — sin eso serían ruido permanente y la auditoría
+dejaría de mirarse, que es como un chequeo se vuelve inútil.
+
+### Los ABM de catálogo se generan
+
+Áreas, servicios, formas de facturación y cuentas de pago son el MISMO ABM (misma unicidad,
+misma reactivación por 409 EXISTE_ELIMINADO + restore, mismas protecciones de borrado), así que
+`abmCatalogo()` en `_tipos.js` genera sus 5-6 herramientas. Escribir 24 entradas a mano
+garantizaba que una quedara distinta de las otras. ⚠️ No todas tienen `GET /{base}/{id}`:
+`sinVer: true` lo omite, que es el bug que encontró el auditor.
+
+### ¿228 herramientas no son demasiadas?
+
+Claude Code las carga de forma **diferida** —las busca cuando las necesita— así que el número
+pesa mucho menos de lo que parecía cuando el catálogo tenía 125. Para clientes que no lo hagan,
+o simplemente para enfocar, está `SI_MCP_GRUPOS`.

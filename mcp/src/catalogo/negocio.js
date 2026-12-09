@@ -14,7 +14,7 @@
  * poder consultar y resumir desde el chat.
  */
 
-import { PAGINACION, bool, fecha, id, ids, numero, opcion, texto } from './_tipos.js';
+import { PAGINACION, abmCatalogo, bool, fecha, id, ids, numero, opcion, texto } from './_tipos.js';
 
 /** Estados de un proyecto, de `modules/proyectos/models/Proyecto.js`. */
 const ESTADOS_PROYECTO = ['en_diseno', 'en_desarrollo', 'esperando_cliente', 'finalizado', 'finalizado_incompleto'];
@@ -377,5 +377,293 @@ export default [
         metodo: 'GET',
         path: '/formas-facturacion',
         entrada: { search: texto('Busca por nombre.'), activo: opcion(['true', 'false'], 'Filtrar por activo.'), ...PAGINACION }
-    }
+    },
+
+    // ─── Clientes: altas/bajas y accesos al portal ─────────────────────────────
+    {
+        nombre: 'clientes_activar',
+        capability: 'clientes:toggle',
+        escribe: true,
+        descripcion: 'Activa o desactiva un cliente. Un cliente inactivo no aparece en los selectores de abonos, proyectos ni incidencias.',
+        metodo: 'PATCH',
+        path: '/clientes/{id}/active',
+        entrada: { id: id('Id del cliente.') },
+        requeridos: ['id']
+    },
+    {
+        nombre: 'clientes_restaurar',
+        capability: 'clientes:create',
+        escribe: true,
+        descripcion: 'Reactiva un cliente ELIMINADO. Es la salida del 409 EXISTE_ELIMINADO que devuelve clientes_crear cuando el nombre ya existe en un borrado.',
+        metodo: 'PATCH',
+        path: '/clientes/{id}/restore',
+        entrada: { id: id('Id del cliente eliminado.') },
+        requeridos: ['id']
+    },
+    {
+        nombre: 'clientes_eliminar',
+        capability: 'clientes:delete',
+        escribe: true,
+        peligrosa: true,
+        advertencia: 'Da de baja al cliente. Es baja lógica y se puede restaurar, pero desaparece de todos '
+            + 'los listados y selectores. Sus abonos, proyectos y facturaciones NO se borran: el histórico '
+            + 'se conserva, y un abono eliminado que estaba facturado aparece como BAJA en el parte del ERP.',
+        descripcion: 'Elimina un cliente (baja lógica). Pide confirmación de la persona.',
+        metodo: 'DELETE',
+        path: '/clientes/{id}',
+        entrada: { id: id('Id del cliente.') },
+        requeridos: ['id'],
+        contexto: async (args, api) => {
+            try { return { cliente: await api('GET', `/clientes/${args.id}`) }; }
+            catch (e) { return { error: e.message }; }
+        },
+        resumir: (_d, a, ctx) => {
+            const c = ctx?.cliente || {};
+            return [
+                `Cliente: ${c.nombre || `id ${a.id}`}`,
+                c.abonosCount != null ? `Tiene ${c.abonosCount} abono(s).` : '',
+                '\nEs baja LÓGICA: se puede restaurar con clientes_restaurar.'
+            ].filter(Boolean).join('\n');
+        }
+    },
+    {
+        nombre: 'clientes_usuarios_listar',
+        capability: 'clientes:usuarios',
+        escribe: false,
+        descripcion: 'Cuentas del PORTAL de un cliente: las personas de ese cliente que entran a cargar incidencias. El portal tiene login y URL aparte, y estas cuentas no son usuarios del sistema interno.',
+        metodo: 'GET',
+        path: '/clientes/{id}/usuarios',
+        entrada: { id: id('Id del cliente.') },
+        requeridos: ['id']
+    },
+    {
+        nombre: 'clientes_usuarios_crear',
+        capability: 'clientes:usuarios',
+        escribe: true,
+        peligrosa: true,
+        advertencia: 'Crea un acceso al PORTAL DE CLIENTES: esa persona va a poder entrar desde internet y '
+            + 'ver las incidencias de este cliente. El portal no tiene auto-registro ni recuperación de '
+            + 'contraseña — la contraseña que pongas acá es la que hay que pasarle.',
+        descripcion: 'Da de alta una cuenta del portal para un cliente. La contraseña se hashea con argon2id antes de guardarse. Pide confirmación de la persona.',
+        metodo: 'POST',
+        path: '/clientes/{id}/usuarios',
+        entrada: {
+            id: id('Id del cliente.'),
+            nombre: texto('Nombre de la persona.'),
+            email: texto('Email con el que va a entrar. Único.'),
+            password: texto('Contraseña inicial (mínimo 8 caracteres).')
+        },
+        requeridos: ['id', 'nombre', 'email', 'password'],
+        resumir: (_d, a) => `Nuevo acceso al portal para el cliente ${a.id}: ${a.nombre} <${a.email}>.`
+    },
+    {
+        nombre: 'clientes_usuarios_editar',
+        capability: 'clientes:usuarios',
+        escribe: true,
+        descripcion: 'Edita una cuenta del portal. Es PARCIAL: mandá solo lo que cambia. Mandar `password` le resetea la contraseña — el portal no tiene recuperación, así que es la única forma de devolverle el acceso a alguien que la perdió.',
+        metodo: 'PUT',
+        path: '/clientes/{id}/usuarios/{uid}',
+        entrada: {
+            id: id('Id del cliente.'),
+            uid: id('Id de la cuenta del portal.'),
+            nombre: texto('Nombre.'),
+            email: texto('Email.'),
+            password: texto('Contraseña nueva (mínimo 8). Omitila para no cambiarla.')
+        },
+        requeridos: ['id', 'uid']
+    },
+    {
+        nombre: 'clientes_usuarios_activar',
+        capability: 'clientes:usuarios',
+        escribe: true,
+        descripcion: 'Activa o desactiva una cuenta del portal. Es la forma reversible de cortarle el acceso a alguien sin borrarle la cuenta.',
+        metodo: 'PATCH',
+        path: '/clientes/{id}/usuarios/{uid}/active',
+        entrada: { id: id('Id del cliente.'), uid: id('Id de la cuenta.') },
+        requeridos: ['id', 'uid']
+    },
+    {
+        nombre: 'clientes_usuarios_eliminar',
+        capability: 'clientes:usuarios',
+        escribe: true,
+        peligrosa: true,
+        advertencia: 'Le saca el acceso al portal a esa persona. Si solo querés suspenderlo, '
+            + 'clientes_usuarios_activar es reversible.',
+        descripcion: 'Elimina una cuenta del portal. Pide confirmación de la persona.',
+        metodo: 'DELETE',
+        path: '/clientes/{id}/usuarios/{uid}',
+        entrada: { id: id('Id del cliente.'), uid: id('Id de la cuenta.') },
+        requeridos: ['id', 'uid'],
+        resumir: (_d, a) => `Se elimina la cuenta de portal ${a.uid} del cliente ${a.id}.`
+    },
+
+    // ─── Abonos: baja y marcas del ERP ─────────────────────────────────────────
+    {
+        nombre: 'abonos_eliminar',
+        capability: 'abonos:delete',
+        escribe: true,
+        peligrosa: true,
+        advertencia: 'Da de baja el abono. Sus FACTURACIONES se conservan (son snapshots históricos), y si '
+            + 'estaba facturado va a aparecer como BAJA en el parte de cambios para el ERP — que es lo que '
+            + 'hay que registrar allá.',
+        descripcion: 'Elimina un abono (baja lógica). Pide confirmación de la persona.',
+        metodo: 'DELETE',
+        path: '/abonos/{id}',
+        entrada: { id: id('Id del abono.') },
+        requeridos: ['id'],
+        contexto: async (args, api) => {
+            try { return { abono: await api('GET', `/abonos/${args.id}`) }; }
+            catch (e) { return { error: e.message }; }
+        },
+        resumir: (_d, a, ctx) => {
+            const ab = ctx?.abono || {};
+            return [
+                `Abono #${a.id}: ${ab.cliente?.nombre || ab.clienteNombre || '?'} — ${ab.servicio?.nombre || ab.servicioNombre || '?'}`,
+                ab.precio != null ? `Precio: ${ab.precio} ${ab.moneda || ''}` : '',
+                '\nLas facturaciones históricas NO se borran.'
+            ].filter(Boolean).join('\n');
+        }
+    },
+    {
+        nombre: 'abonos_marcar_cargado_erp',
+        capability: 'abonos:update',
+        escribe: true,
+        descripcion: 'Tacha una fila del parte de cambios como YA cargada en el ERP, para no perder el hilo yendo fila por fila. ⚠️ La marca guarda los VALORES del momento —los recalcula el SERVIDOR, no se los manda el cliente—, así que CADUCA SOLA si el abono vuelve a cambiar (la cotización incluida) y la fila reaparece pendiente. Es de la EMPRESA, no de quien marcó: si uno carga media lista y sigue otro, el segundo ve lo hecho.',
+        metodo: 'POST',
+        path: '/abonos/cambios/{id}/marcar',
+        entrada: { id: id('Id del abono.') },
+        requeridos: ['id']
+    },
+    {
+        nombre: 'abonos_desmarcar_cargado_erp',
+        capability: 'abonos:update',
+        escribe: true,
+        descripcion: 'Saca la marca de «cargado en el ERP» (se marcó por error, o hay que volver a cargarlo).',
+        metodo: 'DELETE',
+        path: '/abonos/cambios/{id}/marcar',
+        entrada: { id: id('Id del abono.') },
+        requeridos: ['id']
+    },
+    {
+        nombre: 'facturaciones_anular',
+        capability: 'facturaciones:anular',
+        escribe: true,
+        peligrosa: true,
+        advertencia: 'Anular deshace un cobro registrado. Queda AUDITADO con el motivo y el período vuelve a '
+            + 'quedar facturable, pero la anulación en sí no se deshace. Ojo con el efecto en el ERP: una '
+            + 'facturación anulada deja de contar como «lo que el ERP sabe», así que ese abono puede '
+            + 'reaparecer en el parte de cambios.',
+        descripcion: 'Anula una facturación con un motivo obligatorio. El abono vuelve a poder facturarse en ese período. Pide confirmación de la persona.',
+        metodo: 'POST',
+        path: '/abonos/facturaciones/{id}/anular',
+        entrada: { id: id('Id de la facturación.'), motivo: texto('Por qué se anula. Obligatorio, queda en la auditoría.') },
+        requeridos: ['id', 'motivo'],
+        resumir: (_d, a) => `Se anula la facturación #${a.id}.\nMotivo: ${a.motivo}`
+    },
+
+    // ─── Proyectos y cobranzas: bajas y cobro ──────────────────────────────────
+    {
+        nombre: 'proyectos_eliminar',
+        capability: 'proyectos:delete',
+        escribe: true,
+        peligrosa: true,
+        advertencia: 'Elimina el proyecto. El backend lo RECHAZA con 409 si tiene cobranzas ya cobradas: esa '
+            + 'plata está registrada y no se borra por un costado.',
+        descripcion: 'Elimina un proyecto (baja lógica). 409 si tiene cobranzas cobradas. Pide confirmación de la persona.',
+        metodo: 'DELETE',
+        path: '/proyectos/{id}',
+        entrada: { id: id('Id del proyecto.') },
+        requeridos: ['id'],
+        contexto: async (args, api) => {
+            try { return { proyecto: await api('GET', `/proyectos/${args.id}`) }; }
+            catch (e) { return { error: e.message }; }
+        },
+        resumir: (_d, a, ctx) => {
+            const pr = ctx?.proyecto || {};
+            return `Proyecto #${a.id}: ${pr.nombre || '?'}${pr.cliente?.nombre ? ` (${pr.cliente.nombre})` : ''}\nEstado: ${pr.estado || '?'}`;
+        }
+    },
+    {
+        nombre: 'cobranzas_cobrar',
+        capability: 'cobranzas:cobrar',
+        escribe: true,
+        peligrosa: true,
+        advertencia: 'Registrar un cobro CONGELA los montos: la cuota queda con el peso real que ingresás y '
+            + 'con la cotización DERIVADA de él (pesos ÷ dólares), no con la del día. A partir de ahí la '
+            + 'cuota no se mueve, no se edita y no se elimina — para cualquiera de esas cosas hay que '
+            + 'descobrarla primero, y todo queda en la bitácora.',
+        descripcion: 'Cobra una cuota ingresando el PESO REAL que entró. La cotización no se manda: se calcula como pesos ÷ monto en USD y se congela junto con los montos. Pide confirmación de la persona.',
+        metodo: 'POST',
+        path: '/proyectos/{id}/cobranzas/{cobranzaId}/cobrar',
+        entrada: {
+            id: id('Id del proyecto.'),
+            cobranzaId: id('Id de la cuota.'),
+            montoPesos: numero('El peso REAL que entró. Mayor a 0.')
+        },
+        requeridos: ['id', 'cobranzaId', 'montoPesos'],
+        contexto: async (args, api) => {
+            try {
+                const c = await api('GET', `/proyectos/${args.id}/cobranzas`);
+                const cuotas = Array.isArray(c) ? c : (c?.cobranzas || c?.rows || []);
+                return { cuota: cuotas.find(x => Number(x.id) === Number(args.cobranzaId)) || null };
+            } catch (e) { return { error: e.message }; }
+        },
+        resumir: (_d, a, ctx) => {
+            const q = ctx?.cuota;
+            const usd = q?.montoUsd != null ? Number(q.montoUsd) : null;
+            return [
+                `Cuota #${a.cobranzaId} del proyecto ${a.id}`,
+                usd != null ? `Pactada en US$ ${usd}` : '',
+                `Se registra un cobro de $${Number(a.montoPesos).toLocaleString('es-AR')}`,
+                usd ? `Cotización derivada: ${(Number(a.montoPesos) / usd).toFixed(2)}` : '',
+                '\nLos montos quedan CONGELADOS.'
+            ].filter(Boolean).join('\n');
+        }
+    },
+    {
+        nombre: 'cobranzas_descobrar',
+        capability: 'cobranzas:descobrar',
+        escribe: true,
+        peligrosa: true,
+        advertencia: 'Deshace el cobro: la cuota vuelve a PENDIENTE y pierde los montos congelados. El cobro '
+            + 'original queda en la bitácora de auditoría, pero el dato de cuánto entró y a qué cambio deja '
+            + 'de estar en la cuota.',
+        descripcion: 'Descobra una cuota (vuelve a pendiente). Es el paso previo obligatorio para mover, editar o eliminar una cuota ya cobrada. Pide confirmación de la persona.',
+        metodo: 'POST',
+        path: '/proyectos/{id}/cobranzas/{cobranzaId}/descobrar',
+        entrada: { id: id('Id del proyecto.'), cobranzaId: id('Id de la cuota.') },
+        requeridos: ['id', 'cobranzaId'],
+        resumir: (_d, a) => `Se descobra la cuota #${a.cobranzaId} del proyecto ${a.id}: vuelve a pendiente y pierde los montos congelados.`
+    },
+    {
+        nombre: 'cobranzas_eliminar_cuota',
+        capability: 'cobranzas:delete',
+        escribe: true,
+        peligrosa: true,
+        advertencia: 'Elimina la cuota. Solo se puede si está PENDIENTE: una cobrada hay que descobrarla '
+            + 'primero. Queda en la bitácora de auditoría del proyecto.',
+        descripcion: 'Elimina una cuota pendiente. Pide confirmación de la persona.',
+        metodo: 'DELETE',
+        path: '/proyectos/{id}/cobranzas/{cobranzaId}',
+        entrada: { id: id('Id del proyecto.'), cobranzaId: id('Id de la cuota.') },
+        requeridos: ['id', 'cobranzaId'],
+        resumir: (_d, a) => `Se elimina la cuota #${a.cobranzaId} del proyecto ${a.id}.`
+    },
+
+    // ─── Catálogos chicos: el ABM completo, generado ───────────────────────────
+    ...abmCatalogo({
+        clave: 'areas', basePath: '/areas', cap: 'areas', singular: 'un área',
+        campos: { descripcion: texto('Para qué es.'), orden: { type: 'integer', description: 'Orden en los listados.' } },
+        notaBorrado: 'Un área con servicios asociados no se puede eliminar.'
+    }),
+    ...abmCatalogo({
+        clave: 'servicios', basePath: '/servicios', cap: 'servicios', singular: 'un servicio',
+        campos: { descripcion: texto('Para qué es.'), areaId: id('Área a la que pertenece.') },
+        notaBorrado: 'Un servicio con abonos o proyectos no se puede eliminar.'
+    }),
+    ...abmCatalogo({
+        clave: 'formas_facturacion', basePath: '/formas-facturacion', cap: 'formas-facturacion',
+        singular: 'una forma de facturación',
+        notaBorrado: 'Una forma con abonos asociados no se puede eliminar.'
+    })
 ];

@@ -65,6 +65,7 @@ export const buildOpenApiSpec = () => ({
         { name: 'Espacios', description: 'Espacios de trabajo: ABM y matriz de accesos por usuario (doble eje)' },
         { name: 'Documentación', description: 'Base de conocimiento: espacios propios, listas, documentos con versiones y adjuntos' },
         { name: 'Panel', description: 'Dashboard con bloques por capability' },
+        { name: 'Xubio', description: 'Integración con el ERP Xubio. Fase 0: conexión, catálogos y conciliación (solo lectura)' },
         { name: 'Mantenimiento', description: 'Monitoreo de servidores (métricas del agente, umbrales) y de sitios web (disponibilidad, dominio, certificado)' }
     ],
     paths: {
@@ -77,6 +78,16 @@ export const buildOpenApiSpec = () => ({
         '/auth/mfa/activate': { post: op('Activar MFA verificando un código TOTP', 'Auth', auth) },
         '/auth/mfa/disable': { post: op('Desactivar MFA (requiere contraseña)', 'Auth', auth) },
         '/me': { get: op('Contexto de sesión: usuario + módulos + capabilities', 'Me', auth) },
+        '/xubio/estado': { get: op('Estado de la conexión con Xubio: credenciales, token y contra qué EMPRESA pega (xubio:read). La doc de Xubio avisa que los cambios impactan la empresa del token, así que saber cuál es antes de escribir importa', 'Xubio', auth) },
+        '/xubio/credenciales': {
+            put: op('Guarda Client ID y Secret ID cifrados en el vault (xubio:config). Capability aparte de xubio:read porque elige contra qué empresa de Xubio trabaja todo el sistema', 'Xubio', auth),
+            delete: op('Desconecta la integración (xubio:config)', 'Xubio', auth)
+        },
+        '/xubio/catalogos': { get: op('Conteo de cada catálogo de Xubio: puntos de venta, centros de costo, listas de precio, vendedores, depósitos, provincias, tasas de IVA… Son las referencias obligatorias de un comprobante (xubio:read)', 'Xubio', auth) },
+        '/xubio/catalogos/{nombre}': { get: op('Contenido de un catálogo. `nombre` es una LISTA BLANCA, no un path libre: si no, el endpoint sería un proxy abierto a cualquier recurso de Xubio (xubio:read)', 'Xubio', auth) },
+        '/xubio/conciliacion/clientes': { get: op('Cruza nuestros clientes activos contra los de Xubio por nombre normalizado. Clasifica en coincidencia única, ambigua y sin coincidencia — NO adivina parecidos (xubio:read)', 'Xubio', auth) },
+        '/xubio/conciliacion/servicios': { get: op('Idem contra los productos de venta de Xubio: un servicio nuestro es una LÍNEA de la factura (xubio:read)', 'Xubio', auth) },
+        '/xubio/preparacion': { get: op('Qué falta para poder emitir: resumen de las dos conciliaciones más los campos obligatorios del comprobante sin resolver (xubio:read)', 'Xubio', auth) },
         '/mcp/instalar.sh': { get: op('Instalador del cliente MCP, en bash. PÚBLICO: quien lo corre todavía no tiene token y el script es el que se lo va a pedir. Se le inyecta la URL de la API al servirlo', 'MCP') },
         '/mcp/version': { get: op('Versión, tamaño y sha256 del paquete del cliente MCP. Público: lo usa el instalador para verificar la descarga', 'MCP') },
         '/mcp/paquete.tgz': { get: op('El cliente MCP empaquetado (.tgz con prefijo `package/`). Requiere SESIÓN pero ninguna capability: es una herramienta de trabajo, como /me. No es público porque el catálogo describe en detalle cómo opera la empresa', 'MCP', auth) },

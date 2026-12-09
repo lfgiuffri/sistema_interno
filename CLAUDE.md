@@ -72,6 +72,7 @@ backend/src/
 ├── modules/                 # PLUGGABLE — cada uno con module.manifest.js
 │   ├── abonos/ areas/ clientes/ dashboard/ documentacion/ empleados/ espacios/
 │   ├── mantenimiento/       # servidores (agente, métricas) + sitios web (uptime, dominio, TLS)
+│   ├── xubio/               # integración con el ERP (fase 0: solo lectura)
 │   ├── formas-facturacion/ proyectos/ servicios/ sueldos/ tareas/
 │   └── settings/            # infra (montado explícito en routes.js)
 ├── services/                # storage, webhooks, embeddings, ai, scheduler, push, sandbox,
@@ -723,6 +724,52 @@ que sigue es por qué está hecho así.
   Mantenimiento) para el historial y la aprobación del canario; el lanzamiento sale de la ficha
   del servidor o de la selección múltiple del listado.
 
+## Módulo `xubio` — integración con el ERP (2026-12-04, FASE 0)
+
+Objetivo final: emitir la facturación mensual de abonos desde el Sistema Interno. Hoy es
+**solo lectura**. Doc completa en `docs/modules/xubio.md`.
+
+- ⚠️ **La API de Xubio NO tiene abonos.** Buscando `abono`, `recurren`, `suscrip`, `plantilla`,
+  `periodic` y `renov` en TODO su swagger: cero coincidencias. El abono que se ve en Xubio es
+  una función de su interfaz. **Consecuencia**: el problema «N abonos nuestros = 1 abono de
+  Xubio» no es un mapeo, es un AGRUPAMIENTO al emitir — y `POST /abonos/facturar` ya agrupa.
+  Una factura por **cliente + forma de facturación**, con una línea por servicio.
+  ⚠️ La doc navegable de Xubio renderiza los recursos por JavaScript; el spec real está en
+  `https://xubio.com/API/1.1/swagger.json` (OpenAPI 2.0, 63 endpoints).
+- **Decisiones del negocio**: el sistema EMITE (no solo prepara); agrupa por cliente + forma de
+  facturación; **todo se factura en ARS** (lo que está en USD se convierte con `precioEnPesos`
+  + `REDONDEO_ABONOS`, la regla que ya existe); los **CUIT viven en Xubio** y no se replican
+  acá; el **CAE queda en Xubio** porque hay clientes sin factura electrónica.
+- ⚠️ **Emitir exige 25 campos obligatorios en el comprobante y 10 por línea.** `puntoVenta` y
+  `condicionDePago` van a vivir en `formas_facturacion` (hoy solo tiene `nombre`);
+  `centroDeCosto` es **por LÍNEA** y falta definir si sale del servicio o del área;
+  `listaDePrecio`, `vendedor`, `deposito` y `provincia` son configuración global.
+  Tres campos (`numeroDocumento`, `cantComprobantesEmitidos`, `mailEstado`) el swagger los
+  marca obligatorios y **no los documenta**: hay que probarlos, no deducirlos.
+- ⚠️ **Xubio NO tiene ambiente de pruebas** («los cambios impactarán sobre la empresa del
+  token»). Por eso `llamar()` tiene un **guard explícito que rechaza todo lo que no sea GET**:
+  lo que impide un accidente es que no haya camino, no que esté documentado que no lo hay.
+- ⚠️ **No se puede buscar un comprobante por `externalId`** (`GET /comprobanteVentaBean` solo
+  filtra por fechas). La protección contra duplicados tiene que ser NUESTRA: guardar el
+  `transaccionid` que devuelve el POST. Que Xubio rechace un `externalId` repetido es **a
+  probar**, no a suponer.
+- ⚠️ **`expires_in` del token llega como STRING** («3600»): sin `Number()` la suma concatena y
+  el token no se renueva nunca. Y **un token vencido NO da 401**: devuelve un cuerpo
+  `{"error":"invalid_token"}`, así que se revisa el CUERPO y no el status. Renueva y reintenta
+  UNA vez.
+- Credenciales cifradas en el **vault** (`xubio_client_id`/`xubio_secret_id`). Nunca aparecen
+  en un mensaje de error. ⚠️ `vaultDelete` es soft-delete (convención del proyecto): el
+  secreto queda cifrado con `deletedAt`.
+- **Dos capabilities**: `xubio:read` (estado, catálogos, conciliación) y `xubio:config`
+  (credenciales) — quien carga las credenciales elige contra qué EMPRESA de Xubio trabaja todo
+  el sistema, y eso no es lo mismo que leer un listado.
+- La **conciliación no adivina**: cruza por nombre normalizado y clasifica en única, ambigua y
+  sin coincidencia. No saca sufijos societarios ni busca parecidos — equiparar «Acme SA» con
+  «Acme» es el acierto que un día factura al cliente equivocado.
+- Los catálogos se recorren **en serie**: Xubio no documenta rate limit.
+- Tests **M26** (no tocan la API de Xubio: sin sandbox, y una suite que depende de un tercero
+  falla por motivos que no son el código).
+
 ## Pantalla «Análisis de tareas» (2026-08-25)
 
 `GET /tareas/analisis` (**`tareas:analisis`** — capability PROPIA, no `tareas:read`) →
@@ -957,15 +1004,36 @@ Claude. Doc completa en `docs/mcp.md`.
 - **Credenciales**: `npm run login` guarda el REFRESH token en `~/.config/sistema-interno-mcp/`
   con permisos 0600. ⚠️ `/auth/refresh` ROTA el token y el servidor reescribe el archivo cada
   vez: sin eso la sesión se corta sola a la semana.
-- **Catálogo CURADO, no generado**: 125 herramientas sobre 221 endpoints, 56 que escriben y
-  **19 PELIGROSAS**. Seis grupos: `negocio`, `trabajo`, `infraestructura`, `gente`,
-  `administracion` (usuarios, roles, espacios + matriz, webhooks, notificaciones personales,
-  configuración) y `peligrosas`. Siguen afuera todos los DELETE y la escritura de la grilla de
-  planificación. `SI_MCP_SOLO_LECTURA=1` apaga las 56 que escriben; `SI_MCP_SIN_PELIGROSAS=1`
-  solo las 19; **`SI_MCP_GRUPOS=trabajo,administracion`** carga únicamente esos grupos.
-  ⚠️ Ese último existe porque 126 herramientas (admin con `*`) es MUCHO: varios clientes MCP
-  empiezan a elegir mal pasadas las ~100. No es seguridad —el filtro por capability no cambia—,
-  es foco.
+- **Catálogo CURADO, con cobertura del 100 %** (2026-12-09): **228 herramientas**, 143 que
+  escriben y **52 PELIGROSAS** (todos los borrados entran acá, con confirmación humana). Seis
+  grupos: `negocio`, `trabajo`, `infraestructura`, `gente`, `administracion` y `peligrosas`.
+  `SI_MCP_SOLO_LECTURA=1` apaga las 143 que escriben; `SI_MCP_SIN_PELIGROSAS=1` solo las 52;
+  **`SI_MCP_GRUPOS=trabajo,administracion`** carga únicamente esos grupos (foco, no seguridad).
+  ⚠️ El número pesa menos de lo que parece: **Claude Code carga las herramientas MCP de forma
+  DIFERIDA**, las busca cuando las necesita.
+- ⚠️ **El catálogo curado se desactualiza EN SILENCIO y por eso hay un auditor.** Se agrega un
+  endpoint, nadie agrega la herramienta, y el agujero aparece recién cuando alguien le pide a
+  Claude algo que no puede hacer. Pasó con `sitios_crear` (2026-12-09) — y al medirlo faltaban
+  **116 rutas**, no una. **`cd mcp && npm run auditar`** (`auditar-cobertura.mjs`) cruza las
+  rutas del backend contra el catálogo en las DOS direcciones, porque fallan distinto: rutas sin
+  herramienta (funcionalidad que falta) y herramientas con un path INEXISTENTE (un 404 que el
+  modelo no sabe interpretar — un typo en el catálogo no lo agarra ningún test, porque el
+  catálogo es data y no código que se ejecute; encontró uno real al estrenarse). Sale con código
+  ≠ 0 si hay algo no previsto. **Al agregar un endpoint, correrlo.**
+  Las **13 excluidas** a propósito viven en `EXCLUIDAS` dentro del auditor CON EL MOTIVO: 12 de
+  archivos (subir es multipart y bajar es binario — una herramienta MCP intercambia JSON, no es
+  política) y `PUT /xubio/credenciales` (un Client Secret escrito en un chat queda en la
+  conversación). Que estén listadas es la diferencia entre «falta» y «se decidió»: sin eso
+  serían ruido permanente y la auditoría dejaría de mirarse.
+- **Los ABM de catálogo se GENERAN**: áreas, servicios, formas de facturación y cuentas de pago
+  son el mismo ABM, así que `abmCatalogo()` en `_tipos.js` produce sus herramientas. 24 entradas
+  a mano garantizaban que una quedara distinta. ⚠️ `sinVer: true` para los que no tienen
+  `GET /{base}/{id}` — cuentas de pago no lo tiene, y asumirlo fue el bug que agarró el auditor.
+- **Todos los borrados son PELIGROSOS** y leen el estado real antes de preguntar: el cuadro de
+  confirmación nombra lo que se borra (el cliente, la tarea, el sitio) en vez de decir «id 47».
+  `tareas_lote_eliminar` lista las tareas una por una —«se borran 14» no alcanza para decidir—.
+  Casi todos son baja LÓGICA con su `_restaurar`, y la advertencia lo dice para que la decisión
+  se tome con el dato correcto.
 - **Las que cambian QUIÉN PUEDE QUÉ son peligrosas**: `usuarios_crear`, `usuarios_editar`,
   `roles_crear` y `roles_editar`, más `webhooks_crear`. No alcanzaba con marcarlas: cada una
   lee el estado real y arma el resumen que importa. `roles_editar` muestra el DIFF

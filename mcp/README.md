@@ -72,6 +72,7 @@ npm run herramientas  # qué herramientas vas a ver en Claude
 npm run salir         # borrar las credenciales
 npm run login         # volver a iniciar sesión
 npm run actualizar    # traer la última versión del cliente
+npm run auditar       # ¿el catálogo cubre todo lo que hace la app?
 ```
 
 ### Cambiar de API
@@ -166,7 +167,7 @@ opciones comentadas. **Acá no van credenciales** — el token vive en el home.
 |----------|---------|----------|
 | `SI_API_URL` | `http://localhost:3010/api` | Base de la API. **Tiene que terminar en `/api`** |
 | `SI_MCP_SOLO_LECTURA` | `0` | En `1`, no se publica ninguna herramienta que escriba |
-| `SI_MCP_SIN_PELIGROSAS` | `0` | En `1`, apaga las 19 operaciones peligrosas y deja el resto de las escrituras |
+| `SI_MCP_SIN_PELIGROSAS` | `0` | En `1`, apaga las 52 operaciones peligrosas (incluidos TODOS los borrados) y deja el resto de las escrituras |
 | `SI_MCP_GRUPOS` | *(todos)* | Qué grupos cargar, separados por coma: `negocio,trabajo,infraestructura,gente,administracion,peligrosas` |
 | `SI_MCP_SIN_ELICITACION` | `0` | ⚠️ En `1`, permite las peligrosas en clientes que no saben preguntarle a una persona. Leé abajo qué deja de valer |
 | `SI_MCP_TTL_CONTEXTO_MS` | `60000` | Cada cuánto se relee `GET /me` para detectar cambios de permisos |
@@ -181,34 +182,48 @@ SI_MCP_SOLO_LECTURA=1 npm run herramientas
 
 ## Qué hay adentro
 
-125 herramientas en seis grupos, de las cuales 56 escriben y 19 son peligrosas:
+**228 herramientas en seis grupos**, de las cuales 143 escriben y 52 son peligrosas. Cubren el
+**100 % de lo que la aplicación puede hacer**, salvo 13 rutas excluidas con motivo (ver abajo).
 
-| Grupo | Cubre |
-|-------|-------|
-| `negocio` | clientes, abonos (listado, resumen, historial de precios, parte para el ERP), facturaciones, proyectos, cobranzas y grilla anual, áreas, servicios, formas de facturación |
-| `trabajo` | tareas (listados con los 14 filtros, detalle, resumen, análisis, crear/editar/mover/clonar/comentar, lote), incidencias del portal, documentación con su buscador |
-| `infraestructura` | servidores y métricas, sitios web con vistas y velocidad, chequeo manual, panel, estadísticas |
-| `gente` | empleados y su ficha, vacaciones, sueldos e historial, planificación, cuentas |
-| `administracion` | usuarios, roles y el catálogo de capabilities, espacios de trabajo y su matriz de accesos, webhooks, tu cuenta, tus notificaciones, configuración de negocio |
-| `peligrosas` | SQL masivo y deploy de FullGlass, cambio de rama, aprobación del canario, facturación mensual, actualización masiva de precios y de sueldos, aumentos programados |
+| Grupo | Cubre | Herramientas |
+|-------|-------|--------------|
+| `negocio` | clientes y sus accesos al portal, abonos, facturaciones, proyectos, cobranzas, áreas, servicios, formas de facturación | 59 |
+| `trabajo` | tareas y sus listas, incidencias del portal, documentación y sus espacios propios | 62 |
+| `infraestructura` | servidores, sitios web y sus vistas, panel, estadísticas | 24 |
+| `gente` | empleados, vacaciones, sueldos, planificación, cuentas de pago | 21 |
+| `administracion` | usuarios, roles, espacios de trabajo y su matriz, webhooks, tu cuenta, tus notificaciones, configuración, Xubio | 43 |
+| `peligrosas` | SQL masivo y deploy de FullGlass, facturación mensual, aumentos masivos | 20 |
 
-**Lo que sigue afuera**: todos los borrados y la escritura de la grilla de planificación de
-sueldos.
+### Lo que NO está, y por qué
 
-> **Son muchas.** Varios clientes MCP empiezan a elegir mal pasadas las ~100 herramientas. Si
-> usás el MCP para una cosa en particular, cargá solo lo que necesites:
-> `SI_MCP_GRUPOS=trabajo,administracion` baja de 126 a 62.
+Solo 13 rutas, todas con una razón concreta (la lista vive en `auditar-cobertura.mjs`):
 
-### Las cuatro que no piden ninguna capability
+- **12 de archivos** — subir un adjunto es `multipart/form-data` y bajarlo devuelve binario. Una
+  herramienta MCP intercambia JSON: no es una decisión de política, es que no entra por ahí.
+- **Cargar las credenciales de Xubio** — un Client Secret escrito en un chat queda en la
+  conversación. Eso se hace desde la pantalla. Desconectar sí está.
 
-`mi_cuenta_ver`, `mi_cuenta_editar`, `notificaciones_listar` y `notificaciones_marcar_leidas`
-están siempre disponibles. Solo pueden tocar **lo tuyo**: el alcance es por `userId` en el
-servidor, igual que `/me`, y los campos del perfil están whitelisteados (no hay forma de
-cambiarse el rol por ahí).
+### Auditoría
+
+```bash
+npm run auditar
+```
+
+Cruza **todas** las rutas del backend contra el catálogo, en las dos direcciones: rutas sin
+herramienta (funcionalidad que falta) y herramientas apuntando a un path inexistente (un typo
+que daría un 404 raro). Sale con código distinto de 0 si hay algo no previsto, así que sirve
+como chequeo en CI.
+
+Existe porque el catálogo es curado a mano y eso se desactualiza en silencio: cuando se escribió
+este auditor faltaban **116 rutas** y nada lo decía.
+
+> **¿228 herramientas no son demasiadas?** Claude Code las carga de forma diferida (las busca
+> cuando las necesita), así que el número pesa mucho menos de lo que parece. Si tu cliente no
+> hace eso, o simplemente querés foco, `SI_MCP_GRUPOS=trabajo,negocio` carga solo esos grupos.
 
 ## Las operaciones peligrosas
 
-Las 19 marcadas con ⚠️ **no se ejecutan sin que una persona lo confirme**. Son las que mueven
+Las 52 marcadas con ⚠️ **no se ejecutan sin que una persona lo confirme**. Son las que mueven
 plata, tocan producción de los clientes, o **cambian quién puede qué** (crear y editar
 usuarios, crear y editar roles, crear un webhook). Van en dos pasos:
 

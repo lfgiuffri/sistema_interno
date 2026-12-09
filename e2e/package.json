@@ -23,7 +23,8 @@
     "test:m17": "npx playwright test m17",
     "test:m19": "npx playwright test m19",
     "test:m20": "npx playwright test m20",
-    "test:m25": "playwright test tests/api/m25-mcp.spec.ts --project=api"
+    "test:m25": "playwright test tests/api/m25-mcp.spec.ts --project=api",
+    "test:m26": "playwright test tests/api/m26-xubio.spec.ts --project=api"
   },
   "devDependencies": {
     "@playwright/test": "^1.50.0",

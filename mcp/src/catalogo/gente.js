@@ -16,7 +16,7 @@
  * un resumen en prosa.
  */
 
-import { bool, fecha, id, numero, texto } from './_tipos.js';
+import { abmCatalogo, bool, fecha, id, numero, texto } from './_tipos.js';
 
 /** @type {import('./_tipos.js').EntradaCatalogo[]} */
 export default [
@@ -175,5 +175,110 @@ export default [
         metodo: 'GET',
         path: '/sueldos/cuentas',
         entrada: { activo: bool('Filtrar por activa.') }
-    }
+    },
+    {
+        nombre: 'empleados_activar',
+        capability: 'empleados:toggle',
+        escribe: true,
+        descripcion: 'Activa o desactiva un empleado. ⚠️ Un empleado inactivo desaparece de la planificación de pagos y de la serie de sueldos del gráfico — la ficha no tiene fecha de egreso, así que desactivar es la forma de marcar que ya no está.',
+        metodo: 'PATCH',
+        path: '/empleados/{id}/active',
+        entrada: { id: id('Id del empleado.') },
+        requeridos: ['id']
+    },
+    {
+        nombre: 'empleados_eliminar',
+        capability: 'empleados:delete',
+        escribe: true,
+        peligrosa: true,
+        advertencia: 'Elimina la ficha del empleado. El backend lo RECHAZA con 409 si tiene datos asociados '
+            + '(sueldos, vacaciones, pagos). Para alguien que dejó la empresa lo correcto casi siempre es '
+            + 'DESACTIVARLO, no borrarlo: eliminar le saca el historial a los números de los años anteriores.',
+        descripcion: 'Elimina un empleado (baja lógica). 409 si tiene datos. Pide confirmación de la persona.',
+        metodo: 'DELETE',
+        path: '/empleados/{id}',
+        entrada: { id: id('Id del empleado.') },
+        requeridos: ['id'],
+        contexto: async (args, api) => {
+            try { return { emp: await api('GET', `/empleados/${args.id}`) }; }
+            catch (e) { return { error: e.message }; }
+        },
+        resumir: (_d, a, ctx) => {
+            const e = ctx?.emp?.empleado || ctx?.emp || {};
+            return `Empleado #${a.id}: ${e.nombre || '?'}\n\n⚠️ Si dejó la empresa, empleados_activar (desactivar) conserva el historial.`;
+        }
+    },
+    {
+        nombre: 'vacaciones_eliminar_toma',
+        capability: 'vacaciones:manage',
+        escribe: true,
+        descripcion: 'Borra un período de vacaciones registrado (se cargó por error). Los días vuelven al bucket del que salieron y el disponible se recalcula solo — no está persistido, se deriva.',
+        metodo: 'DELETE',
+        path: '/empleados/{id}/vacaciones/tomas/{tomaId}',
+        entrada: { id: id('Id del empleado.'), tomaId: id('Id de la toma.') },
+        requeridos: ['id', 'tomaId']
+    },
+    {
+        nombre: 'sueldos_planificacion_guardar',
+        capability: 'planificacion:manage',
+        escribe: true,
+        peligrosa: true,
+        advertencia: 'Guarda la grilla COMPLETA de planificación de pagos de ese mes: lo que mandes REEMPLAZA '
+            + 'lo que había. Leé primero con sueldos_planificacion y mandá la grilla entera — una celda que '
+            + 'no mandes se pierde. Un monto en 0 BORRA esa celda.',
+        descripcion: 'Guarda la planificación de pagos de un mes (empleado × cuenta) y los disponibles por cuenta. Pide confirmación de la persona.',
+        metodo: 'PUT',
+        path: '/sueldos/planificacion',
+        entrada: {
+            anio: { type: 'integer', minimum: 2000, maximum: 2100, description: 'Año.' },
+            mes: { type: 'integer', minimum: 1, maximum: 12, description: 'Mes.' },
+            celdas: {
+                type: 'array',
+                description: 'Grilla COMPLETA: una entrada por empleado y cuenta.',
+                items: {
+                    type: 'object',
+                    properties: {
+                        empleadoId: { type: 'integer', minimum: 1, description: 'Empleado.' },
+                        cuentaId: { type: 'integer', minimum: 1, description: 'Cuenta de pago.' },
+                        monto: { type: 'number', minimum: 0, description: 'Monto. 0 borra la celda.' },
+                        pagado: { type: 'boolean', description: 'Si ya se pagó.' }
+                    },
+                    required: ['empleadoId', 'cuentaId', 'monto', 'pagado']
+                }
+            },
+            disponibles: {
+                type: 'array',
+                description: 'Saldo disponible por cuenta.',
+                items: {
+                    type: 'object',
+                    properties: {
+                        cuentaId: { type: 'integer', minimum: 1, description: 'Cuenta.' },
+                        monto: { type: 'number', minimum: 0, description: 'Disponible.' }
+                    },
+                    required: ['cuentaId', 'monto']
+                }
+            }
+        },
+        requeridos: ['anio', 'mes', 'celdas', 'disponibles'],
+        resumir: (_d, a) => {
+            const total = (a.celdas || []).reduce((t, c) => t + Number(c.monto || 0), 0);
+            const enCero = (a.celdas || []).filter(c => Number(c.monto) === 0).length;
+            return [
+                `Planificación de ${String(a.mes).padStart(2, '0')}/${a.anio}`,
+                `${a.celdas.length} celda(s), total $${total.toLocaleString('es-AR')}`,
+                enCero ? `⚠️ ${enCero} celda(s) en 0: se BORRAN.` : '',
+                '\n⚠️ Reemplaza la grilla completa del mes.'
+            ].filter(Boolean).join('\n');
+        }
+    },
+
+    // ─── Cuentas de pago: el ABM completo, generado ────────────────────────────
+    ...abmCatalogo({
+        clave: 'sueldos_cuentas', basePath: '/sueldos/cuentas', cap: 'cuentas',
+        singular: 'una cuenta de pago',
+        // El módulo sueldos solo expone el LISTADO de cuentas, no el detalle por id.
+        sinVer: true,
+        campos: { orden: { type: 'integer', description: 'Orden en la grilla de planificación.' } },
+        notaBorrado: 'Una cuenta con pagos registrados no se puede eliminar.'
+    })
 ];

@@ -555,5 +555,184 @@ export default [
         descripcion: 'Histórico de la cotización del dólar, de la más nueva a la más vieja, con quién la cambió. Sirve para verificar un monto convertido: un número en pesos sin saber a qué cambio se calculó no se puede auditar.',
         metodo: 'GET',
         path: '/app-config/cotizaciones'
+    },
+
+    // ─── Bajas de administración ───────────────────────────────────────────────
+    {
+        nombre: 'usuarios_eliminar',
+        capability: 'usuarios:delete',
+        escribe: true,
+        peligrosa: true,
+        advertencia: 'Da de baja al usuario: pierde el acceso al sistema. El backend NO deja eliminarse a '
+            + 'uno mismo ni al ÚLTIMO administrador activo. Para alguien que se va de la empresa, '
+            + 'usuarios_activar (desactivar) hace lo mismo y es reversible — y conserva la autoría de lo '
+            + 'que cargó.',
+        descripcion: 'Elimina un usuario (baja lógica). Pide confirmación de la persona.',
+        metodo: 'DELETE',
+        path: '/users/{id}',
+        entrada: { id: id('Id del usuario.') },
+        requeridos: ['id'],
+        contexto: async (args, api) => {
+            try { return { usuario: await api('GET', `/users/${args.id}`) }; }
+            catch (e) { return { error: e.message }; }
+        },
+        resumir: (_d, a, ctx) => {
+            const u = ctx?.usuario || {};
+            return [
+                `Usuario: ${u.username || `id ${a.id}`}${u.name ? ` (${u.name} ${u.lastName || ''})`.trimEnd() : ''}`,
+                u.role?.label ? `Rol: ${u.role.label}` : '',
+                '\n⚠️ Desactivarlo es reversible y conserva la autoría de lo que cargó.'
+            ].filter(Boolean).join('\n');
+        }
+    },
+    {
+        nombre: 'roles_eliminar',
+        capability: 'roles:delete',
+        escribe: true,
+        peligrosa: true,
+        advertencia: 'Elimina el rol. El backend lo RECHAZA con 409 si algún usuario lo tiene asignado, y el '
+            + 'rol Administrador (isSystem) no se puede eliminar nunca.',
+        descripcion: 'Elimina un rol sin usuarios. Pide confirmación de la persona.',
+        metodo: 'DELETE',
+        path: '/users/roles/{id}',
+        entrada: { id: id('Id del rol.') },
+        requeridos: ['id'],
+        contexto: async (args, api) => {
+            try {
+                const lista = await api('GET', '/users/roles', { query: { limit: 200 } });
+                return { rol: (lista?.roles || []).find(r => Number(r.id) === Number(args.id)) || null };
+            } catch (e) { return { error: e.message }; }
+        },
+        resumir: (_d, a, ctx) => {
+            const r = ctx?.rol || {};
+            return `Rol: ${r.label || `id ${a.id}`}\nUsuarios con este rol: ${r.usersCount ?? '?'}\n\nSi tiene usuarios, el backend lo rechaza con 409.`;
+        }
+    },
+    {
+        nombre: 'espacios_restaurar',
+        capability: 'espacios:create',
+        escribe: true,
+        descripcion: 'Recupera un espacio de trabajo ELIMINADO, con sus listas y tareas.',
+        metodo: 'PATCH',
+        path: '/espacios/{id}/restore',
+        entrada: { id: id('Id del espacio eliminado.') },
+        requeridos: ['id']
+    },
+    {
+        nombre: 'espacios_eliminar',
+        capability: 'espacios:delete',
+        escribe: true,
+        peligrosa: true,
+        advertencia: 'Elimina el espacio de trabajo con sus listas y tareas. Es baja lógica y se restaura con '
+            + 'espacios_restaurar, pero todo lo que contiene desaparece de la vista de todo el equipo.',
+        descripcion: 'Elimina un espacio de trabajo. Pide confirmación de la persona.',
+        metodo: 'DELETE',
+        path: '/espacios/{id}',
+        entrada: { id: id('Id del espacio.') },
+        requeridos: ['id'],
+        contexto: async (args, api) => {
+            try { return { espacio: await api('GET', `/espacios/${args.id}`) }; }
+            catch (e) { return { error: e.message }; }
+        },
+        resumir: (_d, a, ctx) => {
+            const e = ctx?.espacio?.espacio || ctx?.espacio || {};
+            return [
+                `Espacio: ${e.nombre || `id ${a.id}`}`,
+                e.listasCount != null ? `Listas: ${e.listasCount}` : '',
+                e.tareasCount != null ? `Tareas: ${e.tareasCount}` : '',
+                '\nSe restaura con espacios_restaurar.'
+            ].filter(Boolean).join('\n');
+        }
+    },
+    {
+        nombre: 'webhooks_eliminar',
+        capability: 'webhooks:manage',
+        escribe: true,
+        peligrosa: true,
+        advertencia: 'La integración del otro lado deja de recibir eventos, sin aviso. Si el objetivo es '
+            + 'pausarla, conviene verificar antes en webhooks_entregas qué estaba recibiendo.',
+        descripcion: 'Elimina una suscripción de webhook. Pide confirmación de la persona.',
+        metodo: 'DELETE',
+        path: '/webhooks/subscriptions/{id}',
+        entrada: { id: id('Id de la suscripción.') },
+        requeridos: ['id'],
+        contexto: async (args, api) => {
+            try { return { sub: await api('GET', `/webhooks/subscriptions/${args.id}`) }; }
+            catch (e) { return { error: e.message }; }
+        },
+        resumir: (_d, a, ctx) => {
+            const w = ctx?.sub || {};
+            return `Webhook #${a.id}\nDestino: ${w.url || '?'}\nEventos: ${(w.events || []).join(', ') || '?'}`;
+        }
+    },
+
+    // ─── Xubio (ERP) — fase 0: solo lectura ────────────────────────────────────
+    {
+        nombre: 'xubio_estado',
+        capability: 'xubio:read',
+        escribe: false,
+        descripcion: 'Estado de la conexión con el ERP Xubio: si hay credenciales, si el token sale y —lo que más importa— contra qué EMPRESA de Xubio está pegando. La doc de Xubio avisa que los cambios impactan la empresa del token, así que saber cuál es antes de escribir no es un detalle. Hoy la integración está en modo SOLO LECTURA.',
+        metodo: 'GET',
+        path: '/xubio/estado'
+    },
+    {
+        nombre: 'xubio_catalogos',
+        capability: 'xubio:read',
+        escribe: false,
+        descripcion: 'Conteo de cada catálogo de Xubio: puntos de venta, centros de costo, listas de precio, vendedores, depósitos, provincias, tasas de IVA, talonarios, monedas, clientes y productos. Son las referencias obligatorias de un comprobante.',
+        metodo: 'GET',
+        path: '/xubio/catalogos'
+    },
+    {
+        nombre: 'xubio_catalogo',
+        capability: 'xubio:read',
+        escribe: false,
+        descripcion: 'Contenido de un catálogo de Xubio. `nombre` es una lista cerrada: clientes, productos, puntos-venta, centros-costo, listas-precio, vendedores, depositos, monedas, provincias, tasas-iva, talonarios, circuitos-contables.',
+        metodo: 'GET',
+        path: '/xubio/catalogos/{nombre}',
+        entrada: {
+            nombre: opcion(
+                ['clientes', 'productos', 'puntos-venta', 'centros-costo', 'listas-precio', 'vendedores',
+                    'depositos', 'monedas', 'provincias', 'tasas-iva', 'talonarios', 'circuitos-contables'],
+                'Qué catálogo traer.'
+            )
+        },
+        requeridos: ['nombre']
+    },
+    {
+        nombre: 'xubio_conciliacion_clientes',
+        capability: 'xubio:read',
+        escribe: false,
+        descripcion: 'Cruza nuestros clientes activos contra los de Xubio por nombre normalizado y los clasifica en coincidencia ÚNICA, AMBIGUA (matchea más de uno) y SIN COINCIDENCIA. ⚠️ No busca parecidos a propósito: equiparar «Acme SA» con «Acme» es el acierto que un día factura al cliente equivocado, así que «sin coincidencia» es trabajo de una persona, no un fracaso.',
+        metodo: 'GET',
+        path: '/xubio/conciliacion/clientes'
+    },
+    {
+        nombre: 'xubio_conciliacion_servicios',
+        capability: 'xubio:read',
+        escribe: false,
+        descripcion: 'Lo mismo contra los productos de venta de Xubio: un servicio nuestro es una LÍNEA de la factura, así que sin ese mapeo no hay comprobante posible.',
+        metodo: 'GET',
+        path: '/xubio/conciliacion/servicios'
+    },
+    {
+        nombre: 'xubio_preparacion',
+        capability: 'xubio:read',
+        escribe: false,
+        descripcion: 'Qué falta para poder emitir facturas en Xubio: el resumen de las dos conciliaciones más los campos obligatorios del comprobante que todavía no tienen de dónde salir (punto de venta, centro de costo, lista de precios, vendedor…). Xubio exige 25 campos obligatorios en el comprobante y 10 por línea.',
+        metodo: 'GET',
+        path: '/xubio/preparacion'
+    },
+    {
+        nombre: 'xubio_desconectar',
+        capability: 'xubio:config',
+        escribe: true,
+        peligrosa: true,
+        advertencia: 'Borra las credenciales de Xubio: la integración deja de funcionar para todo el sistema '
+            + 'hasta que alguien vuelva a cargarlas, y hay que pedirlas de nuevo en Xubio.',
+        descripcion: 'Desconecta la integración con Xubio. ⚠️ CARGAR las credenciales NO está en el MCP a propósito: un Client Secret escrito en un chat queda en la conversación. Eso se hace desde la pantalla. Pide confirmación de la persona.',
+        metodo: 'DELETE',
+        path: '/xubio/credenciales',
+        resumir: () => 'Se borran las credenciales de Xubio. La integración deja de funcionar para todo el sistema.'
     }
 ];
