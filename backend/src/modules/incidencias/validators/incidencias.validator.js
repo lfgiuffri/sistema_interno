@@ -47,7 +47,14 @@ export const validateClienteId = [param('clienteId').isInt({ min: 1 }).toInt(), 
 
 export const validateCrearTarea = [
     param('id').isInt({ min: 1 }).toInt(),
-    body('listaId').isInt({ min: 1 }).withMessage('Elegí la lista donde va la tarea').toInt(),
+    // ⚠️ `listaId` **o** `listaIds`: el modal de tareas es el mismo que el de un alta normal, y
+    // ahí existe «crear también en otras listas», que manda `listaIds` y NO manda `listaId`.
+    // Exigir solo `listaId` hacía que usar ese botón desde una incidencia fallara con un 422
+    // y el mensaje inútil «Error de validación» — y sin tarea, los adjuntos tampoco se copiaban.
+    body('listaId').if(body('listaIds').not().exists())
+        .isInt({ min: 1 }).withMessage('Elegí la lista donde va la tarea').toInt(),
+    body('listaIds').optional().isArray({ min: 1, max: 20 }).withMessage('Elegí al menos una lista'),
+    body('listaIds.*').isInt({ min: 1 }).toInt(),
     // Opcional: es el vencimiento de la tarea Y la fecha estimada que ve el cliente. Se puede
     // cargar después editando la tarea; el cambio le llega igual a la incidencia.
     body('fechaVencimiento').optional({ nullable: true, checkFalsy: true }).isISO8601().withMessage('Fecha inválida'),

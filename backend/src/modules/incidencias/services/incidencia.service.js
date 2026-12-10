@@ -407,9 +407,18 @@ export const cambiarEstadoIncidencia = async (models, id, estado, userId) => {
 
 /**
  * Edita los datos de una incidencia (no el estado, que tiene su propia acción).
+ *
+ * ⚠️ **También liga los adjuntos sueltos que vengan en `archivoIds`.** El validator los acepta
+ * desde siempre, pero el service los ignoraba: la llamada devolvía 200, el archivo quedaba
+ * huérfano con `incidenciaId` en null —invisible en la incidencia, y por lo tanto tampoco se
+ * copiaba al pasarla a tarea— y una semana después el GC lo borraba. Un endpoint que dice que
+ * sí y no hace nada es peor que uno que falla.
+ *
+ * Ligar es ADITIVO: suma archivos, nunca desliga los que ya estaban. Reemplazar el conjunto
+ * entero desde una edición parcial borraría adjuntos del cliente sin que nadie lo pidiera.
  * @param {object} models - Modelos de la app.
  * @param {number} id - Incidencia.
- * @param {object} data - { titulo?, descripcion?, servicioId? }.
+ * @param {object} data - { titulo?, descripcion?, servicioId?, archivoIds? }.
  * @returns {Promise<object|null>} La incidencia actualizada, o null si no existe.
  */
 export const updateIncidencia = async (models, id, data) => {
@@ -425,6 +434,7 @@ export const updateIncidencia = async (models, id, data) => {
     if ('servicioId' in data) patch.servicioId = await validarServicio(models, incidencia.clienteId, data.servicioId);
 
     await incidencia.update(patch);
+    await ligarArchivos(models, incidencia, data.archivoIds);
     return getIncidencia(models, incidencia.id);
 };
 
@@ -461,8 +471,13 @@ export const crearTareaDesdeIncidencia = async (models, user, id, data, io = nul
     // permiso del módulo tareas (capability + editar el espacio), la validación de negocio y
     // la bitácora. Duplicar eso acá sería duplicar las reglas. Eso incluye el saneado del
     // HTML de la descripción, que importa porque ahora puede venir del cliente HTTP.
-    const tarea = await tareas.createTarea(models, user, {
-        listaId: Number(data.listaId),
+    // ⚠️ El modal es el MISMO de un alta de tarea normal, así que puede mandar `listaIds`
+    // («crear también en otras listas»). Antes solo se aceptaba `listaId` y usar ese botón
+    // desde una incidencia fallaba con un 422 — sin tarea y, de paso, sin adjuntos copiados.
+    const listaIds = [...new Set((data.listaIds?.length ? data.listaIds : [data.listaId]).map(Number).filter(Boolean))];
+    if (!listaIds.length) throw bizError(400, 'Elegí la lista donde va la tarea');
+
+    const alta = {
         // Título y descripción son EDITABLES: el equipo abre el alta de tarea con lo que cargó
         // el cliente ya puesto y lo corrige ahí mismo (un asunto de dos palabras casi nunca es
         // un buen nombre de tarea). Si no vienen, se usa lo que compone este service, que es lo
@@ -481,18 +496,42 @@ export const crearTareaDesdeIncidencia = async (models, user, id, data, io = nul
         // Adjuntos que el equipo sumó en el alta (subidos sueltos, como en cualquier tarea).
         // Son DISTINTOS de los de la incidencia, que se copian más abajo.
         archivoIds: data.archivoIds || []
-    }, io);
+    };
+
+    // Con una sola lista, el alta de siempre. Con varias, el helper del módulo tareas, que ya
+    // sabe duplicar los adjuntos sueltos y no aborta todo si una lista falla por permisos.
+    let creadas;
+    if (listaIds.length === 1) {
+        creadas = [await tareas.createTarea(models, user, { ...alta, listaId: listaIds[0] }, io)];
+    } else {
+        const r = await tareas.createTareaEnListas(models, user, { ...alta, listaIds }, io);
+        if (!r.creadas.length) throw bizError(400, `No se pudo crear la tarea: ${r.errores.map(e => e.motivo).join(' · ')}`);
+        creadas = r.creadas;
+    }
+    // La incidencia se vincula a la PRIMERA, que es la lista que la persona eligió en el modal;
+    // las demás son copias para otros tableros. El vínculo tiene que ser uno solo: el estado de
+    // la incidencia se deriva del de SU tarea, y con dos no habría de cuál.
+    const tarea = creadas[0];
 
     // Los adjuntos se COPIAN al almacén de tareas: son dos módulos con su propio directorio y
     // su propio índice, y una tarea no puede quedar colgada de un archivo de incidencias que
     // el cliente (o el GC) haga desaparecer.
+    //
+    // Se copian a TODAS las tareas creadas, no solo a la vinculada: es el mismo criterio que
+    // `createTareaEnListas` usa para los adjuntos sueltos —cada tarea vive por su cuenta— y
+    // una copia en otro tablero sin los archivos del cliente sirve de poco.
     let copiados = 0;
     if (IncidenciaArchivo) {
         const { copiarArchivoATarea } = await import('./archivoIncidencia.service.js');
         const archivos = await IncidenciaArchivo.findAll({
             where: { incidenciaId: incidencia.id }, attributes: ['id'], raw: true
         });
-        for (const a of archivos) if (await copiarArchivoATarea(models, a.id, tarea.id, user.id)) copiados += 1;
+        for (const t of creadas) {
+            for (const a of archivos) {
+                const copia = await copiarArchivoATarea(models, a.id, t.id, user.id);
+                if (copia && t.id === tarea.id) copiados += 1;   // el contador es el de la tarea vinculada
+            }
+        }
     }
 
     const estadoNuevo = estadoDesdeTarea(tarea.estado) ?? incidencia.estado;

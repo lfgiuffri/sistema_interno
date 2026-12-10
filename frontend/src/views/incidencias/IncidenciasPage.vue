@@ -18,7 +18,7 @@ import {
 } from '@ionic/vue'
 import {
   addOutline, closeOutline, documentAttachOutline, chevronDownOutline, trashOutline,
-  gitBranchOutline, openOutline, createOutline,
+  gitBranchOutline, openOutline, createOutline, downloadOutline, eyeOutline,
 } from 'ionicons/icons'
 import { useIncidenciasStore, ESTADOS_INCIDENCIA, ESTADOS_TERMINADOS, type IncidenciaRow } from '@/stores/incidencias'
 import { useTareasStore } from '@/stores/tareas'
@@ -26,6 +26,7 @@ import { useMeStore } from '@/stores/me'
 import { useToast } from '@/composables/useToast'
 import { useEscapeToClose } from '@/composables/useEscapeToClose'
 import { fecha as fmtFecha } from '@/composables/useFormato'
+import { abrirArchivo, descargarArchivo } from '@/composables/useArchivosProtegidos'
 import api from '@/services/api'
 import TareaModal from '@/components/tareas/TareaModal.vue'
 
@@ -334,11 +335,30 @@ onIonViewWillEnter(() => { if (loadedOnce) void load() })
                   </p>
                   <p v-else class="text-sm text-ink-faint">Sin descripción.</p>
 
-                  <div v-if="detalles[i.id]?.archivos?.length" class="mt-3 flex flex-wrap gap-1.5">
-                    <span v-for="a in detalles[i.id].archivos" :key="a.id" class="ds-badge-neutral max-w-full">
-                      <IonIcon :icon="documentAttachOutline" class="text-[11px] shrink-0" />
-                      <span class="truncate">{{ a.nombreOriginal }}</span>
-                    </span>
+                  <!-- Los adjuntos del cliente: se pueden MIRAR y bajar. Antes eran pastillas
+                       de solo texto, así que para ver de qué hablaba el reclamo había que
+                       pasarlo a tarea primero. El endpoint pide el token, por eso van por el
+                       composable de archivos protegidos y no por un <a href> plano. -->
+                  <div v-if="detalles[i.id]?.archivos?.length" class="mt-3 divide-y divide-line-soft border border-line rounded-lg">
+                    <div v-for="a in detalles[i.id].archivos" :key="a.id" class="flex items-center gap-2 px-3 h-9">
+                      <IonIcon :icon="documentAttachOutline" class="text-[13px] text-ink-faint shrink-0" />
+                      <!-- `nombreOriginal` puede venir en null (registro viejo): el nombre es
+                           lo único que identifica al adjunto, así que hay un fallback. -->
+                      <span class="flex-1 text-xs text-ink truncate" :title="a.nombreOriginal ?? 'adjunto'">{{ a.nombreOriginal ?? 'adjunto' }}</span>
+                      <span class="text-2xs text-ink-faint tnum shrink-0">{{ (a.size / 1024).toFixed(0) }} KB</span>
+                      <button
+                        type="button" class="row-action" title="Ver" :aria-label="`Ver ${a.nombreOriginal ?? 'adjunto'}`"
+                        @click="abrirArchivo(a.url)"
+                      >
+                        <IonIcon :icon="eyeOutline" class="text-[13px]" />
+                      </button>
+                      <button
+                        type="button" class="row-action" title="Descargar" :aria-label="`Descargar ${a.nombreOriginal ?? 'adjunto'}`"
+                        @click="descargarArchivo(a.url, a.nombreOriginal ?? 'adjunto')"
+                      >
+                        <IonIcon :icon="downloadOutline" class="text-[13px]" />
+                      </button>
+                    </div>
                   </div>
 
                   <div v-if="detalles[i.id]?.historial?.length" class="mt-3 pt-3 border-t border-line-soft">

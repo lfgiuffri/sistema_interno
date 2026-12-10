@@ -33,7 +33,9 @@ export interface IncidenciaRow {
   cliente?: { id: number; nombre: string } | null
   servicio?: { id: number; nombre: string } | null
   tarea?: { id: number; nombre: string; estado: string; espacioId: number; listaId: number } | null
-  archivos?: Array<{ id: number; nombreOriginal: string | null; url: string }>
+  // `size` se usa para mostrar el peso al lado del nombre: un adjunto de 8 MB conviene
+  // saberlo antes de abrirlo desde el celular.
+  archivos?: Array<{ id: number; nombreOriginal: string | null; url: string; size: number }>
   historial?: Array<{ id: number; evento: string; detalle: string | null; createdAt: string }>
 }
 

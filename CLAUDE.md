@@ -1247,6 +1247,27 @@ Proyectos → Incidencias y con un botón los convierte en tareas. Doc completa 
 - **Servicios elegibles**: derivados de abonos ACTIVOS + proyectos. Puede dar **vacío**
   legítimamente (los abonos nacen inactivos), por eso `servicioId` es nullable y siempre hay
   «Consulta general».
+- **Los adjuntos se ven y se bajan DESDE la incidencia** (2026-12-10). Antes eran pastillas de
+  solo texto: para mirar de qué hablaba el reclamo había que pasarlo a tarea primero. ⚠️ No
+  alcanza con poner un `<a href>`: el endpoint pide el `x-access-token` y contesta 401, así que
+  van por `useArchivosProtegidos` —que baja el binario con axios y devuelve un object URL— como
+  tareas y documentación. **`esArchivoProtegido` tiene que conocer los TRES módulos**;
+  `incidencias` faltaba en esa expresión regular y ése era todo el motivo.
+- ⚠️ **Convertir una incidencia a tarea acepta `listaIds`, no solo `listaId`.** El modal es el
+  MISMO de un alta de tarea normal, así que ofrece «crear también en otras listas» — y usarlo
+  desde una incidencia fallaba con un **422 «Error de validación»**: sin tarea y, de paso, sin
+  adjuntos copiados. El validator ahora espeja el de tareas (`listaId` solo si no vino
+  `listaIds`). Los adjuntos del cliente se copian a **todas** las tareas creadas, igual que
+  `createTareaEnListas` hace con los sueltos —cada una vive por su cuenta—, pero la incidencia
+  se vincula a **UNA**, la primera: su estado se deriva del de SU tarea y con dos no habría de
+  cuál. Lo cubre M22.14.
+- ⚠️ **`PUT /incidencias/:id` ligaba los `archivoIds`… no, no los ligaba.** El validator los
+  aceptaba desde siempre y `updateIncidencia` los ignoraba: 200, archivo huérfano con
+  `incidenciaId` en null —invisible en la incidencia y por lo tanto nunca copiado a la tarea— y
+  a la semana lo borraba el GC. Es la misma clase de bug que el `search` de usuarios y el
+  `precio` del abono: **lo que el validator acepta, el service lo tiene que usar**. Ligar es
+  ADITIVO (suma, nunca desliga): reemplazar el conjunto desde una edición parcial borraría
+  adjuntos del cliente sin que nadie lo pidiera. Lo cubre M22.15.
 - **Archivos**: `IncidenciaArchivo` lleva **`clienteId` desnormalizado y NOT NULL** — el archivo
   se sube antes de que exista la incidencia y es lo único que dice de quién es; sin él, el
   patrón de ligado de tareas (ids secuenciales) dejaría que un cliente se quede con el adjunto en

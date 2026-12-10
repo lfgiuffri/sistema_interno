@@ -1,5 +1,6 @@
+import type { APIRequest } from '@playwright/test';
 import { test, expect } from '../../fixtures/auth.fixture';
-import { APP_ENDPOINTS, makeNombre } from '../../helpers/constants';
+import { API_BASE, APP_ENDPOINTS, makeNombre } from '../../helpers/constants';
 import { expectSuccess, expectError } from '../../helpers/response';
 import { hardDeleteByPath } from '../../helpers/hardCleanup';
 
@@ -40,6 +41,30 @@ test.describe('M22: Incidencias', () => {
   test.afterAll(async () => {
     for (const path of cleanup.reverse()) await hardDeleteByPath(path);
   });
+
+  /**
+   * Sube un adjunto de incidencia. ⚠️ Con contexto propio: los fixtures fijan
+   * `Content-Type: application/json` y eso rompe el multipart (el server contesta un 400 en
+   * HTML, que no se parece en nada a la causa). Mismo patrón que M14.12.
+   */
+  async function subirAdjunto(pw: { request: APIRequest }, token: string, nombre: string) {
+    const up = await pw.request.newContext({
+      baseURL: `${API_BASE}/`,
+      extraHTTPHeaders: { 'x-access-token': token },
+    });
+    // PNG mínimo válido (firma + IHDR): las defensas miran el CONTENIDO, no el nombre.
+    const png = Buffer.from(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
+      'base64',
+    );
+    const r = await up.post(`${APP_ENDPOINTS.incidencias}/archivos`, {
+      multipart: {
+        archivo: { name: nombre, mimeType: 'image/png', buffer: png },
+        clienteId: String(clienteId),
+      },
+    });
+    return (await expectSuccess(r, 201)).data;
+  }
 
   test('M22.1 - servicios elegibles: se derivan de abonos ACTIVOS + proyectos, y pueden ser ninguno', async ({ adminApi }) => {
     // Los abonos nacen INACTIVOS, así que recién creado el cliente no tiene ningún servicio
@@ -319,5 +344,96 @@ test.describe('M22: Incidencias', () => {
     await expectError(await unauthApi.get(APP_ENDPOINTS.incidencias), 401);
     await expectError(await authedApi.get(APP_ENDPOINTS.incidencias), 403);
     await expectError(await authedApi.post(APP_ENDPOINTS.incidencias, { data: { clienteId, titulo: 'x' } }), 403);
+  });
+
+  test('M22.13 - los adjuntos del cliente se COPIAN a la tarea, y se pueden ver desde la incidencia', async ({ adminApi, adminTokens, playwright }) => {
+    // Son dos módulos con su propio directorio y su propio índice: la tarea no puede quedar
+    // colgada de un archivo que el cliente (o el GC) haga desaparecer, así que se copia el
+    // binario en vez de compartirlo.
+    const archivo = (await subirAdjunto(playwright, adminTokens.accessToken, 'adjunto.png'));
+
+    const inc = await expectSuccess(await adminApi.post(APP_ENDPOINTS.incidencias, {
+      data: { clienteId, titulo: makeNombre('Con adjunto').nombre, archivoIds: [archivo.id] },
+    }), 201);
+    const incidenciaId = inc.data.id;
+
+    // El adjunto tiene que verse en la incidencia CON su url: sin eso no hay forma de mirarlo
+    // sin pasarla antes a tarea, que era justamente el problema.
+    const detalle = await expectSuccess(await adminApi.get(`${APP_ENDPOINTS.incidencias}/${incidenciaId}`), 200);
+    expect(detalle.data.archivos).toHaveLength(1);
+    expect(detalle.data.archivos[0].url).toContain('/incidencias/archivos/');
+
+    // Y la url tiene que servir el binario. ⚠️ El `baseURL` del fixture YA termina en `/api`,
+    // así que la ruta va relativa y sin barra inicial; con `/incidencias/...` da 404 y el 404
+    // se lee como «el archivo no está» cuando en realidad es la URL del test.
+    const bajado = await adminApi.get(detalle.data.archivos[0].url.replace(/^\/api\//, ''));
+    expect(bajado.status()).toBe(200);
+
+    const tareaRes = await expectSuccess(await adminApi.post(`${APP_ENDPOINTS.incidencias}/${incidenciaId}/tarea`, {
+      data: { listaId },
+    }), 201);
+    expect(tareaRes.data.archivosCopiados).toBe(1);
+
+    const tarea = await expectSuccess(await adminApi.get(`${APP_ENDPOINTS.tareas}/${tareaRes.data.tareaId}`), 200);
+    expect(tarea.data.archivos).toHaveLength(1);
+    expect(tarea.data.archivos[0].nombreOriginal).toBe('adjunto.png');
+    // Copia, no referencia: el nombre en el almacén de tareas es OTRO.
+    expect(tarea.data.archivos[0].nombre).not.toBe(archivo.nombre);
+  });
+
+  test('M22.14 - convertir en VARIAS listas: cada tarea con sus adjuntos, la incidencia a la primera', async ({ adminApi, adminTokens, playwright }) => {
+    // El modal de alta es el mismo de una tarea normal, así que puede mandar `listaIds`
+    // («crear también en otras listas»). Antes el endpoint solo aceptaba `listaId` y usar ese
+    // botón desde una incidencia fallaba con un 422 y el mensaje «Error de validación» — sin
+    // tarea y, de paso, sin adjuntos.
+    const otra = await expectSuccess(await adminApi.post(
+      `${APP_ENDPOINTS.tareas}/espacios/${espacioId}/listas`, { data: makeNombre('Segunda') },
+    ), 201);
+    const segundaLista = otra.data.id;
+
+    const archivoId = (await subirAdjunto(playwright, adminTokens.accessToken, 'multi.png')).id;
+
+    const inc = await expectSuccess(await adminApi.post(APP_ENDPOINTS.incidencias, {
+      data: { clienteId, titulo: makeNombre('Varias listas').nombre, archivoIds: [archivoId] },
+    }), 201);
+
+    const r = await expectSuccess(await adminApi.post(`${APP_ENDPOINTS.incidencias}/${inc.data.id}/tarea`, {
+      data: { listaIds: [listaId, segundaLista], nombre: 'Tarea en dos listas' },
+    }), 201);
+
+    // La incidencia se vincula a UNA sola: su estado se deriva del de SU tarea y con dos no
+    // habría de cuál. Es la primera, que es la lista que la persona eligió en el modal.
+    const vinculada = await expectSuccess(await adminApi.get(`${APP_ENDPOINTS.tareas}/${r.data.tareaId}`), 200);
+    expect(vinculada.data.listaId).toBe(listaId);
+    expect(vinculada.data.archivos).toHaveLength(1);
+
+    // Y la copia del otro tablero también se lleva los archivos del cliente: una tarea sin
+    // ellos no sirve para trabajar.
+    const enSegunda = await expectSuccess(await adminApi.get(
+      `${APP_ENDPOINTS.tareas}/espacios/${espacioId}/listas/${segundaLista}/tareas`,
+    ), 200);
+    // ⚠️ Las filas vienen en `data.tareas`, no en `data`: el endpoint devuelve además el
+    // espacio, la lista y si se puede editar.
+    const copia = (enSegunda.data.tareas as Array<{ id: number }>)[0];
+    expect(copia, 'no se creó la tarea en la segunda lista').toBeTruthy();
+    const detalleCopia = await expectSuccess(await adminApi.get(`${APP_ENDPOINTS.tareas}/${copia.id}`), 200);
+    expect(detalleCopia.data.archivos).toHaveLength(1);
+  });
+
+  test('M22.15 - editar una incidencia LIGA los adjuntos que manda, en vez de perderlos', async ({ adminApi, adminTokens, playwright }) => {
+    // El validator aceptaba `archivoIds` en el PUT desde siempre y el service los ignoraba: la
+    // llamada daba 200, el archivo quedaba huérfano con `incidenciaId` en null —invisible en
+    // la incidencia y por lo tanto nunca copiado a la tarea— y a la semana lo borraba el GC.
+    const inc = await expectSuccess(await adminApi.post(APP_ENDPOINTS.incidencias, {
+      data: { clienteId, titulo: makeNombre('Editar con adjunto').nombre },
+    }), 201);
+
+    const archivoId = (await subirAdjunto(playwright, adminTokens.accessToken, 'tardio.png')).id;
+
+    const r = await expectSuccess(await adminApi.put(`${APP_ENDPOINTS.incidencias}/${inc.data.id}`, {
+      data: { titulo: 'Editada con adjunto', archivoIds: [archivoId] },
+    }), 200);
+    expect(r.data.archivos).toHaveLength(1);
+    expect(r.data.archivos[0].nombreOriginal).toBe('tardio.png');
   });
 });

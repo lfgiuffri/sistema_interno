@@ -303,3 +303,31 @@ Crear la tarea desde una incidencia pide **`tareas:create`**: crea una tarea.
   `"main"`.
 - `stores/portal/*` tiene su propio reset: `stores/reset.ts` es del sistema interno y llamarlo
   desde el portal borraría el estado del otro.
+
+## Adjuntos: del cliente a la tarea
+
+El cliente sube sus archivos desde el portal y el equipo los necesita en dos momentos: para
+**entender** el reclamo y para **trabajarlo** en la tarea.
+
+**Verlos desde la incidencia.** Cada adjunto se lista con su nombre, su peso y dos acciones:
+ver y descargar. ⚠️ No se puede usar un `<a href>` plano: el endpoint exige el
+`x-access-token` y responde 401. Van por `useArchivosProtegidos`, que baja el binario con
+axios y devuelve un object URL cacheado — el mismo mecanismo de tareas y documentación. La
+expresión regular `esArchivoProtegido` tiene que nombrar a los **tres** módulos; `incidencias`
+faltaba, y por eso los adjuntos no se podían ni mirar ni bajar.
+
+**Copiarlos a la tarea.** Se copia el BINARIO, no se comparte el registro: son dos módulos con
+su propio directorio y su propio índice, y la tarea no puede quedar colgada de un archivo que
+el cliente (o el GC) haga desaparecer. Si el original se perdió, ese adjunto se saltea en vez
+de romper el alta.
+
+⚠️ **El modal de conversión es el MISMO de un alta de tarea normal**, así que puede mandar
+`listaIds` («crear también en otras listas»). El endpoint lo acepta, espejando el validator de
+tareas. Los adjuntos se copian a **todas** las tareas creadas —mismo criterio que
+`createTareaEnListas` con los sueltos: cada una vive por su cuenta— pero la incidencia se
+vincula a **UNA sola**, la primera, que es la lista elegida en el modal: su estado se deriva
+del de SU tarea y con dos no habría de cuál.
+
+⚠️ **Ligar adjuntos es aditivo.** Tanto en el alta como en la edición: suma archivos y nunca
+desliga los que ya estaban. Reemplazar el conjunto entero desde una edición parcial borraría
+adjuntos del cliente sin que nadie lo pidiera.

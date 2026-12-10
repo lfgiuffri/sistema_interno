@@ -1,5 +1,5 @@
 /**
- * Archivos protegidos (tareas y documentación): se sirven con auth (header x-access-token),
+ * Archivos protegidos (tareas, documentación e incidencias): se sirven con auth (header x-access-token),
  * así que un <img src> plano no funciona. Este composable baja el binario con axios y
  * devuelve un object URL cacheado por sesión (el mismo blob sirve para editor y vistas).
  */
@@ -7,9 +7,15 @@ import api from '@/services/api'
 
 const cache = new Map<string, string>()
 
-/** ¿La URL apunta a alguno de nuestros endpoints autenticados de archivos? */
+/**
+ * ¿La URL apunta a alguno de nuestros endpoints autenticados de archivos?
+ *
+ * ⚠️ Los tres módulos que sirven archivos tienen que estar acá. `incidencias` faltaba, así que
+ * sus adjuntos no se podían ni ver ni descargar desde la pantalla: un `<a href>` plano no lleva
+ * el `x-access-token` y el endpoint contesta 401.
+ */
 export function esArchivoProtegido(url: string): boolean {
-  return /(^|\/)api\/(tareas|documentacion)\/archivos\//.test(url)
+  return /(^|\/)api\/(tareas|documentacion|incidencias)\/archivos\//.test(url)
 }
 
 /**
@@ -47,6 +53,18 @@ export async function hidratarImagenes(el: HTMLElement | null): Promise<void> {
     if (!esArchivoProtegido(src)) return
     img.src = await resolverArchivo(src)
   }))
+}
+
+/**
+ * Abre un archivo protegido en una pestaña nueva (imágenes y PDF se ven ahí mismo).
+ *
+ * Va aparte de `descargarArchivo` porque son dos intenciones distintas: mirar un adjunto para
+ * entender de qué habla el cliente no es lo mismo que bajarlo al disco.
+ * @param url - URL del archivo.
+ * @returns Nada; abre la pestaña.
+ */
+export async function abrirArchivo(url: string): Promise<void> {
+  window.open(await resolverArchivo(url), '_blank', 'noopener')
 }
 
 /**
