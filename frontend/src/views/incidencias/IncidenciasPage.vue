@@ -138,6 +138,18 @@ async function abrirCrearTarea(i: IncidenciaRow): Promise<void> {
 }
 
 /**
+ * Los adjuntos de la incidencia que se está convirtiendo.
+ *
+ * El backend los copia solo, pero el modal los tiene que MOSTRAR: decía «Sin adjuntos todavía»
+ * con la incidencia llena de archivos del cliente, y de ahí la conclusión razonable de que se
+ * perdían en el camino.
+ */
+const adjuntosDeIncidencia = computed(() => {
+  const inc = incidenciaParaTarea.value
+  return inc ? (detalles.value[inc.id]?.archivos ?? []) : []
+})
+
+/**
  * Alta de la tarea DESDE la incidencia: el modal entrega el mismo payload que usaría para un
  * alta normal y acá se manda al endpoint que además las VINCULA. Va por ese endpoint y no por
  * el POST de tareas para que crear y vincular sigan siendo una sola operación: si fueran dos
@@ -152,10 +164,26 @@ async function guardarTareaDeIncidencia(payload: Record<string, unknown>) {
   const r = await store.crearTarea(inc.id, payload)
   if (!r.ok) return r
 
-  const d = r.data as { archivosCopiados?: number } | undefined
-  toast.success(d?.archivosCopiados
-    ? `Tarea creada con ${d.archivosCopiados} adjunto(s) de la incidencia`
-    : 'Tarea creada')
+  const d = r.data as {
+    archivosCopiados?: number
+    archivosNoCopiados?: Array<{ nombre: string; motivo: string }>
+  } | undefined
+
+  // ⚠️ Un adjunto que no llegó a la tarea es trabajo que se pierde, así que se avisa con el
+  // NOMBRE y el motivo, no con un «listo» que esconde el problema. Antes la copia fallaba en
+  // silencio: el toast decía «Tarea creada» y el archivo del cliente no estaba en ningún lado.
+  const fallidos = d?.archivosNoCopiados ?? []
+  if (fallidos.length) {
+    toast.warning(
+      `Tarea creada, pero ${fallidos.length === 1 ? 'un adjunto no se pudo copiar' : `${fallidos.length} adjuntos no se pudieron copiar`}: `
+      + fallidos.map((f) => `${f.nombre} (${f.motivo})`).join(' · '),
+      { duration: 12000 },
+    )
+  } else {
+    toast.success(d?.archivosCopiados
+      ? `Tarea creada con ${d.archivosCopiados} adjunto(s) de la incidencia`
+      : 'Tarea creada')
+  }
   await load()
   return r
 }
@@ -449,6 +477,7 @@ onIonViewWillEnter(() => { if (loadedOnce) void load() })
         :asignables="asignables"
         :espacios-destino="espacios"
         :preset="presetTarea"
+        :adjuntos-de-origen="adjuntosDeIncidencia"
         :alta-personalizada="guardarTareaDeIncidencia"
         @close="modalTarea = false"
       />

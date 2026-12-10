@@ -51,6 +51,16 @@ const props = defineProps<{
   altaPersonalizada?: ((payload: Record<string, unknown>) => Promise<{ ok: boolean; message: string }>) | null
   /** Espacios donde se puede crear: si viene, el modal muestra el selector de destino. */
   espaciosDestino?: Array<{ id: number; nombre: string }>
+  /**
+   * Adjuntos que YA tiene el origen del alta y que el backend va a copiar solo (hoy: los que
+   * subió el cliente en la incidencia).
+   *
+   * Son de SOLO LECTURA: no se suben desde acá ni se pueden sacar, porque pertenecen a la
+   * incidencia. Están porque sin ellos el modal decía «Sin adjuntos todavía» con la incidencia
+   * llena de archivos, y lo razonable era concluir que se perdían — el backend los copiaba,
+   * pero eso no se veía en ningún lado.
+   */
+  adjuntosDeOrigen?: Array<{ id: number; nombreOriginal: string | null; size: number; url: string }>
 }>()
 const emit = defineEmits<{ (e: 'close'): void; (e: 'saved'): void }>()
 
@@ -570,10 +580,35 @@ async function borrarAdjunto(id: number): Promise<void> {
                     </button>
                   </div>
                 </div>
-                <p v-else class="text-2xs text-ink-faint mt-1">Sin adjuntos todavía.</p>
+                <p v-else-if="!adjuntosDeOrigen?.length" class="text-2xs text-ink-faint mt-1">Sin adjuntos todavía.</p>
                 <p v-if="!esEdicion && adjuntos.length" class="text-2xs text-ink-faint mt-1">
                   Se van a asociar a la tarea cuando la crees.
                 </p>
+
+                <!-- Los que vienen del origen (la incidencia). No se tocan desde acá: son del
+                     cliente. Se muestran para que quede claro que la tarea NO nace vacía. -->
+                <div v-if="adjuntosDeOrigen?.length" class="mt-2">
+                  <div class="divide-y divide-line-soft border border-line rounded-lg">
+                    <div v-for="a in adjuntosDeOrigen" :key="a.id" class="flex items-center gap-2 px-3 h-9">
+                      <IonIcon :icon="attachOutline" class="text-[13px] text-ink-faint shrink-0" />
+                      <span class="flex-1 text-xs text-ink truncate" :title="a.nombreOriginal ?? 'adjunto'">
+                        {{ a.nombreOriginal ?? 'adjunto' }}
+                      </span>
+                      <span class="text-2xs text-ink-faint tnum shrink-0">{{ (a.size / 1024).toFixed(0) }} KB</span>
+                      <button
+                        type="button" class="row-action" title="Descargar"
+                        :aria-label="`Descargar ${a.nombreOriginal ?? 'adjunto'}`"
+                        @click="descargarArchivo(a.url, a.nombreOriginal ?? 'adjunto')"
+                      >
+                        <IonIcon :icon="downloadOutline" class="text-[13px]" />
+                      </button>
+                    </div>
+                  </div>
+                  <p class="text-2xs text-ink-faint mt-1">
+                    {{ adjuntosDeOrigen.length === 1 ? 'Este adjunto de la incidencia se copia' : `Estos ${adjuntosDeOrigen.length} adjuntos de la incidencia se copian` }}
+                    a la tarea al crearla.
+                  </p>
+                </div>
               </div>
             </div>
 

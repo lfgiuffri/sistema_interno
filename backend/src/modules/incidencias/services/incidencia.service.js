@@ -521,15 +521,27 @@ export const crearTareaDesdeIncidencia = async (models, user, id, data, io = nul
     // `createTareaEnListas` usa para los adjuntos sueltos —cada tarea vive por su cuenta— y
     // una copia en otro tablero sin los archivos del cliente sirve de poco.
     let copiados = 0;
+    const fallidos = [];
     if (IncidenciaArchivo) {
         const { copiarArchivoATarea } = await import('./archivoIncidencia.service.js');
         const archivos = await IncidenciaArchivo.findAll({
-            where: { incidenciaId: incidencia.id }, attributes: ['id'], raw: true
+            where: { incidenciaId: incidencia.id }, attributes: ['id', 'nombreOriginal'], raw: true
         });
         for (const t of creadas) {
             for (const a of archivos) {
-                const copia = await copiarArchivoATarea(models, a.id, t.id, user.id);
-                if (copia && t.id === tarea.id) copiados += 1;   // el contador es el de la tarea vinculada
+                try {
+                    await copiarArchivoATarea(models, a.id, t.id, user.id);
+                    if (t.id === tarea.id) copiados += 1;   // el contador es el de la tarea vinculada
+                } catch (e) {
+                    // ⚠️ Se captura POR ARCHIVO y no se corta el alta. Dos razones: que un
+                    // adjunto roto impida crear la tarea sería peor que la tarea sin ese
+                    // adjunto; y si se propagara, la excepción saltaría DESPUÉS de haber creado
+                    // la tarea y ANTES de vincularla, dejando una tarea suelta y la incidencia
+                    // sin tarea — el peor de los tres resultados posibles.
+                    if (t.id === tarea.id) {
+                        fallidos.push({ nombre: a.nombreOriginal || `adjunto ${a.id}`, motivo: e.message });
+                    }
+                }
             }
         }
     }
@@ -552,7 +564,13 @@ export const crearTareaDesdeIncidencia = async (models, user, id, data, io = nul
         }
     });
 
-    return { ...(await getIncidencia(models, incidencia.id)), archivosCopiados: copiados };
+    // `archivosNoCopiados` viaja SIEMPRE que haya alguno: un adjunto que no llegó a la tarea es
+    // trabajo que se pierde, y enterarse al abrirla es tarde.
+    return {
+        ...(await getIncidencia(models, incidencia.id)),
+        archivosCopiados: copiados,
+        ...(fallidos.length ? { archivosNoCopiados: fallidos } : {})
+    };
 };
 
 /**

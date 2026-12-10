@@ -1,3 +1,5 @@
+import fs from 'node:fs/promises';
+import path from 'node:path';
 import type { APIRequest } from '@playwright/test';
 import { test, expect } from '../../fixtures/auth.fixture';
 import { API_BASE, APP_ENDPOINTS, makeNombre } from '../../helpers/constants';
@@ -435,5 +437,46 @@ test.describe('M22: Incidencias', () => {
     }), 200);
     expect(r.data.archivos).toHaveLength(1);
     expect(r.data.archivos[0].nombreOriginal).toBe('tardio.png');
+  });
+
+  test('M22.16 - un adjunto sin binario NO se pierde en silencio: se nombra y el alta sigue', async ({ adminApi, adminTokens, playwright }) => {
+    // El caso real de producción: la fila de `incidencia_archivos` existe y el binario no está
+    // en el disco. Pasa si alguien lo borró a mano, o si se restauró la base sin restaurar
+    // `storage/`.
+    //
+    // Antes `copiarArchivoATarea` devolvía null y el alta seguía como si nada: la tarea nacía
+    // sin los archivos del cliente, el toast decía «Tarea creada» y nadie se enteraba. Era
+    // indistinguible de «la incidencia no tenía adjuntos».
+    const archivo = await subirAdjunto(playwright, adminTokens.accessToken, 'se-pierde.png');
+    const inc = await expectSuccess(await adminApi.post(APP_ENDPOINTS.incidencias, {
+      data: { clienteId, titulo: makeNombre('Binario perdido').nombre, archivoIds: [archivo.id] },
+    }), 201);
+
+    // Se borra el BINARIO y se deja la fila. Es la única forma de montar este estado: por API
+    // no se puede, porque borrar un adjunto borra las dos cosas. Los tests ya tocan recursos
+    // del backend directamente (`hardCleanup` va contra la base), así que es el mismo criterio.
+    const binario = path.resolve(
+      __dirname, '../../../backend',
+      process.env.INCIDENCIAS_STORAGE_DIR || 'storage/incidencias',
+      archivo.nombre,
+    );
+    await fs.unlink(binario);
+
+    const r = await expectSuccess(await adminApi.post(`${APP_ENDPOINTS.incidencias}/${inc.data.id}/tarea`, {
+      data: { listaId },
+    }), 201);
+
+    // 1. El alta NO se cae: una tarea sin un adjunto es mejor que no poder crear la tarea.
+    expect(r.data.tareaId).toBeTruthy();
+    // 2. Y NO dice que copió algo que no copió.
+    expect(r.data.archivosCopiados).toBe(0);
+    // 3. Lo que importa: el adjunto perdido se NOMBRA, con el motivo. Sin esto el archivo del
+    //    cliente desaparece y el mensaje de éxito tapa el problema.
+    expect(r.data.archivosNoCopiados).toHaveLength(1);
+    expect(r.data.archivosNoCopiados[0].nombre).toBe('se-pierde.png');
+    expect(r.data.archivosNoCopiados[0].motivo).toMatch(/binario/i);
+
+    const tarea = await expectSuccess(await adminApi.get(`${APP_ENDPOINTS.tareas}/${r.data.tareaId}`), 200);
+    expect(tarea.data.archivos).toHaveLength(0);
   });
 });

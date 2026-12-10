@@ -1247,6 +1247,20 @@ Proyectos → Incidencias y con un botón los convierte en tareas. Doc completa 
 - **Servicios elegibles**: derivados de abonos ACTIVOS + proyectos. Puede dar **vacío**
   legítimamente (los abonos nacen inactivos), por eso `servicioId` es nullable y siempre hay
   «Consulta general».
+- 🔴 **El modal de «crear tarea» MUESTRA los adjuntos que va a copiar** (prop
+  `adjuntosDeOrigen`, solo lectura). Antes decía **«Sin adjuntos todavía»** con la incidencia
+  llena de archivos del cliente: el backend los copiaba igual, pero no había forma de saberlo y
+  la conclusión razonable era que se perdían. Fue el bug reportado, y era enteramente de
+  pantalla.
+- 🔴 **Copiar un adjunto a la tarea ya no falla en silencio.** `copiarArchivoATarea` devolvía
+  `null` cuando el binario no estaba en disco —fila presente, archivo ausente: pasa si lo
+  borraron a mano o si se restauró la base SIN restaurar `storage/`— y el alta seguía como si
+  nada. Era indistinguible de «la incidencia no tenía adjuntos». Ahora **lanza**, el alta
+  captura **por archivo** y la respuesta trae `archivosNoCopiados: [{nombre, motivo}]`, que la
+  pantalla muestra como advertencia con el nombre. ⚠️ El `try` va por archivo y no alrededor
+  del bucle por una razón concreta: si la excepción se propagara, saltaría DESPUÉS de crear la
+  tarea y ANTES de vincularla, dejando una tarea suelta y la incidencia sin tarea — el peor de
+  los tres resultados. Lo cubre M22.16, que borra el binario de verdad y deja la fila.
 - **Los adjuntos se ven y se bajan DESDE la incidencia** (2026-12-10). Antes eran pastillas de
   solo texto: para mirar de qué hablaba el reclamo había que pasarlo a tarea primero. ⚠️ No
   alcanza con poner un `<a href>`: el endpoint pide el `x-access-token` y contesta 401, así que

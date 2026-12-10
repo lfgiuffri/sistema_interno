@@ -318,8 +318,20 @@ faltaba, y por eso los adjuntos no se podían ni mirar ni bajar.
 
 **Copiarlos a la tarea.** Se copia el BINARIO, no se comparte el registro: son dos módulos con
 su propio directorio y su propio índice, y la tarea no puede quedar colgada de un archivo que
-el cliente (o el GC) haga desaparecer. Si el original se perdió, ese adjunto se saltea en vez
-de romper el alta.
+el cliente (o el GC) haga desaparecer.
+
+**El modal de alta los MUESTRA** (`adjuntosDeOrigen`, solo lectura: son de la incidencia, no se
+suben ni se sacan desde ahí). Antes decía «Sin adjuntos todavía» con la incidencia llena de
+archivos: el backend los copiaba, pero sin verlo la conclusión razonable era que se perdían.
+
+⚠️ **Si un adjunto no se puede copiar, se NOMBRA.** El caso típico es la fila presente y el
+binario ausente —borrado a mano, o base restaurada sin `storage/`—; antes eso devolvía `null` y
+el alta seguía como si nada, indistinguible de «no había adjuntos». Ahora el alta captura **por
+archivo** y responde `archivosNoCopiados: [{nombre, motivo}]`.
+
+⚠️ El `try` va por archivo y no alrededor del bucle: si la excepción se propagara, saltaría
+DESPUÉS de crear la tarea y ANTES de vincularla, dejando una tarea suelta y la incidencia sin
+tarea. De los tres resultados posibles, ése es el peor.
 
 ⚠️ **El modal de conversión es el MISMO de un alta de tarea normal**, así que puede mandar
 `listaIds` («crear también en otras listas»). El endpoint lo acepta, espejando el validator de

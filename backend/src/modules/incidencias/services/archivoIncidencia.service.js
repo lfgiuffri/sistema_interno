@@ -98,14 +98,22 @@ export const eliminarArchivo = async (models, id, clienteId = null) => {
  * @param {number} archivoId - Adjunto de la incidencia.
  * @param {number} tareaId - Tarea destino.
  * @param {number} userId - Usuario interno que dispara la copia.
- * @returns {Promise<object|null>} El registro nuevo, o null si el original se perdió.
+ * @returns {Promise<object>} El registro nuevo en el almacén de tareas.
+ * @throws {Error} Si el adjunto ya no existe o su binario no está. **Lanza a propósito**: el
+ * llamador decide qué hacer, y antes un fallo acá era indistinguible de «no había adjuntos».
  */
 export const copiarArchivoATarea = async (models, archivoId, tareaId, userId) => {
     const origen = await models.IncidenciaArchivo.findByPk(Number(archivoId));
-    if (!origen) return null;
+    if (!origen) throw new Error(`el adjunto ${archivoId} ya no existe`);
 
     const buffer = await leerBinario(STORAGE_DIR(), origen.nombre);
-    if (!buffer) return null;   // binario perdido: se saltea en vez de romper el alta
+    if (!buffer) {
+        // ⚠️ Esto NO es «no había nada que copiar»: la fila existe y el binario no. Pasa si el
+        // archivo se borró a mano, o si se restauró la base sin restaurar `storage/`. Antes se
+        // devolvía null y el alta seguía como si nada, así que la tarea nacía sin los archivos
+        // del cliente y nadie se enteraba. Ahora se cuenta y se nombra.
+        throw new Error(`falta el binario de «${origen.nombreOriginal || origen.nombre}» en el almacén de incidencias`);
+    }
 
     // Nombre nuevo en el almacén de tareas: el nombre es la credencial del archivo, no se
     // reutiliza entre módulos.
