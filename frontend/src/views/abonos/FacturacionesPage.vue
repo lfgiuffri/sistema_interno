@@ -33,6 +33,18 @@ interface FactRow {
   cliente?: { nombre: string }
   servicio?: { nombre: string }
   user?: { name: string; lastName: string } | null
+  /**
+   * El comprobante de Xubio que respalda esta facturación. `null` cuando no se emitió: así
+   * quedó todo lo anterior a la integración, y así queda lo que se factura con Xubio sin
+   * configurar. No es un estado de error.
+   */
+  xubio?: {
+    estado: 'enviando' | 'emitido' | 'error'
+    numeroDocumento: string | null
+    cae: string | null
+    error: string | null
+    nota: string | null
+  } | null
 }
 
 const abonosStore = useAbonosStore()
@@ -165,12 +177,12 @@ onIonViewWillEnter(() => { if (loadedOnce) void load() })
                 <ThOrdenable columna="precio" :activa="orden.columna.value" :dir="orden.dir.value" @ordenar="orden.ordenarPor">Precio</ThOrdenable>
                 <ThOrdenable columna="montoPesos" :activa="orden.columna.value" :dir="orden.dir.value" @ordenar="orden.ordenarPor">Monto (congelado)</ThOrdenable>
                 <ThOrdenable columna="facturadaAt" :activa="orden.columna.value" :dir="orden.dir.value" @ordenar="orden.ordenarPor">Facturada</ThOrdenable>
-                <ThOrdenable columna="anuladaAt" :activa="orden.columna.value" :dir="orden.dir.value" @ordenar="orden.ordenarPor">Estado</ThOrdenable><th class="w-16"><span class="sr-only">Acciones</span></th>
+                <ThOrdenable columna="anuladaAt" :activa="orden.columna.value" :dir="orden.dir.value" @ordenar="orden.ordenarPor">Estado</ThOrdenable><th class="whitespace-nowrap">Xubio</th><th class="w-16"><span class="sr-only">Acciones</span></th>
               </tr>
             </thead>
 
             <tbody v-if="loading && !rows.length">
-              <tr v-for="i in 5" :key="i"><td colspan="7" class="!px-3"><div class="ds-skeleton h-5 w-full my-2"></div></td></tr>
+              <tr v-for="i in 5" :key="i"><td colspan="8" class="!px-3"><div class="ds-skeleton h-5 w-full my-2"></div></td></tr>
             </tbody>
 
             <tbody v-else-if="rows.length">
@@ -196,6 +208,23 @@ onIonViewWillEnter(() => { if (loadedOnce) void load() })
                   <span v-if="fact.anuladaAt" class="ds-badge-danger" :title="fact.motivoAnulacion ?? ''">Anulada</span>
                   <span v-else class="ds-badge-ok">Vigente</span>
                 </td>
+                <!-- El comprobante que respalda esta facturación. Varias facturaciones del
+                     mismo cliente y forma comparten uno: una factura agrupa sus abonos. -->
+                <td class="whitespace-nowrap">
+                  <template v-if="fact.xubio?.estado === 'emitido'">
+                    <span class="ds-badge-ok">{{ fact.xubio.numeroDocumento ?? 'Emitida' }}</span>
+                    <span v-if="fact.xubio.cae" class="block text-2xs text-ink-faint">CAE {{ fact.xubio.cae }}</span>
+                    <!-- Emitida pero sin CAE: existe en la contabilidad de Xubio y no tiene
+                         validez fiscal. Es distinto de «emitida» y se lee distinto. -->
+                    <span v-else-if="fact.xubio.nota" class="block text-2xs text-ink-faint">{{ fact.xubio.nota }}</span>
+                  </template>
+                  <span
+                    v-else-if="fact.xubio?.estado === 'enviando'" class="ds-badge-warn"
+                    :title="'Se cortó la comunicación con Xubio: hay que mirar allá si el comprobante existe.'"
+                  >Sin confirmar</span>
+                  <span v-else-if="fact.xubio?.estado === 'error'" class="ds-badge-danger" :title="fact.xubio.error ?? ''">Error</span>
+                  <span v-else class="text-2xs text-ink-faint">—</span>
+                </td>
                 <td>
                   <button
                     v-if="!fact.anuladaAt && meStore.can('facturaciones:anular')"
@@ -210,7 +239,7 @@ onIonViewWillEnter(() => { if (loadedOnce) void load() })
 
             <tbody v-else>
               <tr>
-                <td colspan="7" class="!h-auto">
+                <td colspan="8" class="!h-auto">
                   <div class="flex flex-col items-center py-12 text-center">
                     <div class="w-10 h-10 rounded-lg bg-surface-2 grid place-items-center mb-3">
                       <IonIcon :icon="receiptOutline" class="text-[18px] text-ink-faint" />

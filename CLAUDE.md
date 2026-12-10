@@ -117,6 +117,22 @@ helmet → json → globalRateLimit → req.io
   portal, que no es lo mismo que editar la ficha de un cliente). El catálogo completo es el del PRD §4 — todos los módulos están construidos.
 - `GET /me` → `{ user, modules, capabilities, declaredCapabilities }`: el frontend arma el
   menú y gatea acciones con eso (store `me`: `can(cap)` / `canAny(modulo)`).
+- ⚠️ **El buscador de usuarios no filtró NUNCA hasta 2026-12-10**, y es la tercera vez que pica
+  el mismo patrón: el controller leía `search` de `matchedData(req)` —que devuelve SOLO los
+  campos validados— y el validator no lo declaraba, así que el parámetro llegaba al servidor y
+  se descartaba en silencio. La respuesta era un **200 con todos los usuarios**: plausible,
+  sin error, imposible de notar leyendo el controller (donde el filtro está bien escrito).
+  **El validator ES la lista blanca real** — mismo bug que el `precio` del abono y que los ids
+  en null del mapeo de Xubio. De paso se fueron `name`, `username`, `roles` y `roleLabels`, que
+  estaban declarados pero el controller no mira: prometían un filtro inexistente, y el MCP los
+  ofrecía como entrada (un modelo que los usara se quedaba con el listado entero creyendo que
+  había filtrado).
+  ⚠️ **El test que lo cubría pasaba CON el bug**: solo pedía que el admin estuviera en la
+  lista, y con la búsqueda rota venían todos. Lo que lo hacía fallar era otra cosa (con
+  suficientes usuarios de prueba el admin se caía de la primera página), así que durante meses
+  señaló un problema que no era y tapó el de verdad. Ahora M7.11 prueba el caso **negativo**:
+  una búsqueda sin coincidencias tiene que dar CERO. Con el bug puesto daba 30 — verificado
+  rompiéndolo a propósito.
 - Protecciones de usuarios: nadie se desactiva/elimina/cambia el rol a sí mismo; el ÚLTIMO
   admin activo no se puede desactivar/eliminar/degradar; unicidad de username/email contra
   no-eliminados. `PUT /users/my-account` permite editar el perfil PROPIO sin capability
@@ -277,38 +293,22 @@ Paginación en `meta` (helper `Paginate`). Validación: express-validator → 42
   helpers `getAppConfigNumber` en el barrel), módulo `dashboard` (bloques calculados solo
   con capability). Frontend: AbonosPage con selección múltiple + modales de dos pasos,
   AbonoFormPage con historial, FacturacionesPage con anular, panel real.
-  **Cambios para el ERP** (2026-10-02, `GET /abonos/cambios` + `views/abonos/CambiosErpPage.vue`,
-  `abonos:read`): el parte de qué registrar en el ERP externo antes de facturar — `nuevos`
-  (activos que nunca se facturaron), `modificados` y `bajas` (facturados que hoy están
-  inactivos o eliminados). **No hay bitácora nueva**: cada `Facturacion` YA es un snapshot
-  congelado del abono, o sea «lo que el ERP sabe», así que se compara el estado actual contra
-  él. Eso da tres cosas que un log de cambios no da: funciona con la historia que ya existe
-  (no hay que esperar a acumular), muestra la diferencia NETA (un precio que sube y vuelve a
-  bajar no son dos renglones) y se resetea solo — facturar vuelve a poner la base en cero. La
-  base es **por abono, su última facturación vigente**, no un período global: no todos se
-  facturan todos los meses y comparar uno de marzo contra septiembre lo mostraría como nuevo.
-  Las anuladas no cuentan (un cobro deshecho no es algo que el ERP tenga cargado), y el query
-  va con `paranoid: false` porque un abono ELIMINADO que estaba facturado es justamente una
-  baja. ⚠️ **El criterio es el monto EN PESOS** (decisión del negocio: es lo que va a la
-  factura), así que un abono en USD aparece aunque su precio en dólares no se haya tocado, si
-  se movió la cotización — con decenas de abonos dolarizados eso es casi todo el listado. Por
-  eso cada fila lleva `cambios` diciendo POR QUÉ cambió y la pantalla tiene un filtro para
-  esconder las que solo se movieron por el dólar: sin eso el listado es ilegible. Exporta a
-  CSV con una columna de cubeta (un archivo, no tres). Cada fila tiene **copiar el monto** (el
-  de PESOS siempre, aunque el abono sea en USD: el ERP trabaja todo en pesos) **sin separador
-  de miles**, porque se pega como número; y **tachar como cargado en el ERP** para no perder
-  el hilo yendo fila por fila (`abono_erp_marcas`, migración `0013`, capability `abonos:update`
-  — se reusa y no se crea una nueva porque una capability nueva nace sin que nadie la tenga).
-  ⚠️ La marca guarda los VALORES marcados, no solo el `abonoId`: con una marca por id, un abono
-  al que después le cambian el precio otra vez quedaría tachado para siempre y ese cambio nuevo
-  no llegaría nunca al ERP. Así **caduca sola** cuando algo se mueve (la cotización incluida) y
-  la fila vuelve a aparecer pendiente. Los valores los recalcula el SERVIDOR al marcar: si los
-  mandara el navegador, una pantalla vieja tacharía un precio que ya no existe. Una fila por
-  abono (UNIQUE) y es de la EMPRESA, no de quien marcó: si uno carga media lista y sigue otro,
-  el segundo ve lo hecho. Solo compara lo que el snapshot
-  congela (precio, moneda, cliente, servicio): cambiar la forma de facturación o la
-  descripción NO se detecta — haría falta sumarlas a `facturaciones` y recién serviría desde
-  la próxima facturación.
+  **La facturación mensual EMITE en Xubio** (2026-12-10): `POST /abonos/facturar` arma los
+  comprobantes, los manda al ERP y recién ahí registra la facturación interna. Antes eran dos
+  trabajos —facturar acá y después cargarlo a mano en Xubio— con una pantalla aparte, «Cambios
+  para el ERP», cuyo único propósito era no perder el hilo entre los dos; **esa pantalla, sus
+  endpoints (`/abonos/cambios*`), su cálculo y la tabla `abono_erp_marcas` se eliminaron**
+  (migración `0024`) porque el paso manual desapareció. La vista previa de facturación muestra
+  las DOS cosas y hay que no confundirlas: lo que se registra acá (una fila por abono, al precio
+  en pesos **neto**) y lo que se manda a Xubio (una factura por **cliente + forma**, con IVA);
+  los totales no coinciden y por eso van etiquetados. ⚠️ **Si Xubio no puede emitir, no se
+  factura** — decisión del negocio, y es lo que hace que unificar sirva: registrar igual
+  reintroduce los dos estados desalineados que esto vino a sacar. Lo garantiza
+  `emision.service.js`, que registra la facturación interna solo de los comprobantes que
+  efectivamente salieron. El listado de **Facturaciones** muestra el comprobante de cada una
+  (número, CAE) o un guion si no se emitió. ⚠️ `emitirEnXubio: false` factura sin emitir y
+  **la pantalla nunca lo manda**: existe para una instalación sin el ERP y para la suite e2e,
+  que factura abonos de prueba y sin eso intentaría crear facturas REALES en cada corrida.
   **El precio de un abono NO se toca por el PUT** (2026-12-04): `PUT /abonos/:id` aplicaba
   `data` completo, `precio` incluido, así que cambiaba el monto SIN escribir en
   `abono_actualizaciones` —la bitácora con la que se audita cuánto se le cobra a cada cliente
@@ -729,6 +729,11 @@ que sigue es por qué está hecho así.
 Emite la facturación mensual de abonos desde el Sistema Interno. Doc completa en
 `docs/modules/xubio.md`.
 
+⚠️ **El módulo `xubio` NO tiene pantalla de emisión.** Tiene la de conexión y mapeo
+(Administración → Xubio) y nada más: emitir se dispara desde **Facturar** en Abonos. Esa
+unificación (2026-12-10) sacó dos trabajos separados —facturar acá, cargar a mano allá— y la
+pantalla «Cambios para el ERP» que existía solo para coserlos.
+
 - ⚠️ **La API de Xubio NO tiene abonos.** Buscando `abono`, `recurren`, `suscrip`, `plantilla`,
   `periodic` y `renov` en TODO su swagger: cero coincidencias. El abono que se ve en Xubio es
   una función de su interfaz. **Consecuencia**: el problema «N abonos nuestros = 1 abono de
@@ -1009,22 +1014,16 @@ Emite la facturación mensual de abonos desde el Sistema Interno. Doc completa e
   a los cuatro campos del mapeo: hoy ninguno de esos catálogos tiene ids negativos, pero el de
   depósitos tampoco parecía tenerlos hasta que se miró. Lo cubre M26.29.
 - Los catálogos se recorren **en serie**: Xubio no documenta rate limit.
-- ✅ **FASE 2 (2026-12-09): armar el comprobante sin emitirlo.** `POST /xubio/preview-emision`
-  + `views/xubio/EmisionPage.vue` (**Administración → Emisión en Xubio**). Devuelve el payload
-  exacto campo por campo y **no escribe en Xubio ni acá**. Pasa primero por
+- ✅ **FASE 2: armar el comprobante sin emitirlo.** `armado.service.js`. **No tiene endpoint ni
+  pantalla propios**: la vista previa vive dentro del modal de **Facturar** de abonos, porque
+  facturar y emitir son una sola operación. No escribe en Xubio ni acá, y pasa primero por
   `exigirMapeoCompleto` (409): una vista previa de algo que no se puede emitir invita a revisar
-  números que nunca van a salir y, peor, a creer que están bien. La pantalla muestra el **JSON
-  completo** y no un resumen, porque ésta es la única instancia donde el error sale gratis.
-  ⚠️ **`abonoIds` es obligatorio** (al revés que en `/validar-emision`): armar los comprobantes
-  de «todo lo activo» sin que nadie lo pida es el descuido que termina en una emisión masiva por
-  accidente (M26.22).
+  números que nunca van a salir y, peor, a creer que están bien. Muestra el **JSON completo** y
+  no un resumen, porque ésta es la única instancia donde el error sale gratis.
   ⚠️ Todo el payload se verificó contra comprobantes REALES (`A-00002-00001360` con IVA y
-  `A-00011-00000305` sin IVA), no contra el swagger. De ahí salieron dos cosas que no se
-  deducen: **`montoExento` va en 0 incluso en las líneas exentas** (el nombre invita a poner el
-  importe, y eso habría roto el total de casi la mitad de los comprobantes) y **el IVA sale de
-  la `tasaIva` DEL PRODUCTO** — hardcodear 21 % le habría cobrado IVA a las exentas, y
-  `Iva Exento` ni siquiera trae la clave `porcentaje`, así que se cae a 0 explícitamente en vez
-  de dar `NaN`. `numeroDocumento` va VACÍO: lo asigna Xubio con el talonario del punto de venta.
+  `A-00011-00000305` sin IVA), no contra el swagger, y de ahí salieron las reglas de `montoExento`
+  y de la `tasaIva` que después revisó la guía de la API (ver más abajo). `numeroDocumento` va
+  vacío donde Xubio numera solo.
   ⚠️ **La protección contra duplicados es NUESTRA**: cada comprobante lleva un `externalId`
   determinista `SI-<añomes>-C<cliente>-F<forma>`, porque `GET /comprobanteVentaBean` solo filtra
   por fechas y no se le puede preguntar «¿ya emití esto?».
@@ -1034,10 +1033,14 @@ Emite la facturación mensual de abonos desde el Sistema Interno. Doc completa e
   ⚠️ **Bug de pantalla que solo se ve en un navegador**: `onIonViewWillEnter` corre ANTES de que
   el store `me` resuelva `GET /me`, así que gatear el fetch con `me.can(...)` y salir temprano
   hacía que la lista de abonos no se pidiera nunca — pantalla vacía y **sin ningún error**, como
-  si no hubiera abonos activos. Hay que esperar a `me.loaded`. No lo agarra `vue-tsc` ni un test
-  de API; lo cubre **M26.U2**.
-- ✅ **FASE 3 (2026-12-10): emitir de verdad.** `POST /xubio/emitir` + el botón al pie de la
-  misma pantalla, migración `0023`, modelo `XubioComprobante`, `emision.service.js`.
+  si no hubiera abonos activos. Hay que esperar a `me.loaded`.
+- ✅ **FASE 3 (2026-12-10): emitir de verdad.** Migración `0023`, modelo `XubioComprobante`,
+  `emision.service.js`. ⚠️ **No hay un endpoint `POST /xubio/emitir`, y es a propósito**: emitir
+  se dispara desde `POST /abonos/facturar`. Un segundo camino a la escritura sería la separación
+  que se vino a sacar —dos lugares desde donde mandar una factura, cada uno con sus reglas— y el
+  día que uno se olvide de registrar la facturación interna, nadie se entera hasta que el parte
+  del mes no cierre. En el módulo `xubio` quedan el historial (lectura) y la salida de emergencia
+  para una emisión en duda.
   🔴 **La escritura está encerrada en UNA función.** `llamar()` sigue rechazando por guard todo
   lo que no sea GET y apareció `escribir()`, que acepta **solo POST y solo contra una lista
   blanca de paths** (`/comprobanteVentaBean`). Un PUT o un DELETE modifican o borran algo que ya
@@ -1061,8 +1064,7 @@ Emite la facturación mensual de abonos desde el Sistema Interno. Doc completa e
   duplicar.
   🔴 **Emitir TAMBIÉN registra la facturación interna** (`facturaciones.xubioComprobanteId`).
   Cada `Facturacion` es por diseño «lo que el ERP sabe» y sobre eso se calcula
-  `GET /abonos/cambios`: emitir sin registrar dejaría dos verdades sobre el mismo mes y ese
-  parte empezaría a mostrar como «nuevo» todo lo ya facturado. Se registra DESPUÉS y de forma
+  el listado de Facturaciones: emitir sin registrar dejaría dos verdades sobre el mismo mes. Se registra DESPUÉS y de forma
   **NO FATAL** — si falla, la emisión ya ocurrió y decir que falló sería mentir sobre lo más
   importante que pasó. ⚠️ A `aplicarFacturacion` se le pasa un **operationId NUEVO**, no el de
   la corrida: su idempotencia corta por operationId, y reusarlo haría que un reintento con la
@@ -1081,16 +1083,15 @@ Emite la facturación mensual de abonos desde el Sistema Interno. Doc completa e
   abono, el dólar y el catálogo ya se movieron) y la tabla va `paranoid: false` contra la
   convención: es bitácora de actos irreversibles, y un soft-delete escondería un comprobante que
   en Xubio sigue existiendo además de dejar ocupado el `externalId`.
-  ⚠️ **Emitir y resolver NO están en el MCP, a propósito** (`EXCLUIDAS` del auditor): la
-  decisión se toma mirando cientos de líneas de JSON, que es una pantalla y no un cuadro de
-  confirmación; y resolver se hace **abriendo Xubio y mirando**, que ni el modelo ni el MCP
-  pueden hacer.
-- Tests **M26** (34 de API + 3 de UI; no tocan la API de Xubio: sin sandbox, y una suite que
+  ⚠️ **Resolver una emisión trabada NO está en el MCP**, a propósito (`EXCLUIDAS` del auditor):
+  se hace **abriendo Xubio y mirando**, que ni el modelo ni el MCP pueden hacer, y equivocarse
+  duplica una factura o esconde una emitida. Facturar sí está (`abonos_facturar_*`), con su
+  preview obligatorio y confirmación humana, y su advertencia dice que emite en el ERP real.
+- Tests **M26** (31 de API + 2 de UI; no tocan la API de Xubio: sin sandbox, y una suite que
   depende de un tercero falla por motivos que no son el código).
-  ⚠️⚠️ **Ningún test puede llamar a `POST /xubio/emitir` con un payload que pueda ser válido**:
+  ⚠️⚠️ **Ningún test puede llamar a `POST /abonos/facturar` sin `emitirEnXubio: false`**:
   `adminApi` tiene el comodín `*` y emitiría facturas REALES a clientes reales en cada corrida,
-  y eso no se arregla con un `afterEach`. Solo se prueba lo que rechazan el validator (422) y la
-  capability (403). El camino feliz se verificó aparte, con la API de Xubio reemplazada por un
+  y eso no se arregla con un `afterEach`. Lo que se prueba es la vista previa, que no escribe. El camino feliz se verificó aparte, con la API de Xubio reemplazada por un
   **stub local que reenvía los GET e intercepta el POST**: así se comprobaron los seis caminos
   (agrupado y facturado · segunda corrida omitida sin que el POST saliera · rechazo → `error` ·
   reintento → `emitido` · sin respuesta → `enviando` · reintento de un `enviando` negado).

@@ -1,3 +1,4 @@
+import type { APIRequestContext } from '@playwright/test';
 import { test, expect } from '../../fixtures/auth.fixture';
 import { APP_ENDPOINTS } from '../../helpers/constants';
 import { expectError, expectSuccess, expectSuccessData } from '../../helpers/response';
@@ -10,14 +11,13 @@ import { expectError, expectSuccess, expectSuccessData } from '../../helpers/res
  * suite que depende de un tercero falla por motivos que no son el código. Se prueba todo lo
  * que se puede probar sin credenciales: autorización, validación y el estado desconectado.
  *
- * ⚠️⚠️ **Y desde la fase 3 hay una regla más dura: NINGÚN test puede llamar a
- * `POST /xubio/emitir` con un payload que pueda llegar a ser válido.** El fixture `adminApi`
- * tiene el comodín `*`, así que una llamada bien formada le emitiría facturas REALES a
- * clientes reales cada vez que alguien corre la suite, y eso no se arregla con un `afterEach`:
- * un comprobante no se borra, se corrige con una nota de crédito. Lo único permitido acá es
- * lo que el validator rechaza antes de llegar al service (422) y lo que la capability rechaza
- * antes de llegar al validator (403). El camino feliz se verificó aparte, con la API de Xubio
- * reemplazada por un stub local que intercepta las escrituras.
+ * ⚠️⚠️ **Y hay una regla más dura: NINGÚN test puede llamar a `POST /abonos/facturar` sin
+ * `emitirEnXubio: false`.** Desde que facturar y emitir son una sola operación, esa ruta crea
+ * facturas en el ERP real, y el fixture `adminApi` tiene el comodín `*`: una llamada bien
+ * formada emitiría comprobantes de verdad en cada corrida de la suite. Eso no se arregla con
+ * un `afterEach` —un comprobante no se borra, se corrige con una nota de crédito—. Acá se
+ * prueba la vista previa, que no escribe nada. El camino feliz se verificó aparte, con la API
+ * de Xubio reemplazada por un stub local que intercepta las escrituras.
  */
 test.describe('M26: Xubio (ERP)', () => {
   // Varios de estos tests pasan por endpoints que consultan la API de Xubio, y `/xubio/mapeo`
@@ -25,6 +25,25 @@ test.describe('M26: Xubio (ERP)', () => {
   // Con el timeout por defecto de 30 s eso falla de forma intermitente al correr la suite
   // entera, y el síntoma —«Request context disposed»— no se parece en nada a la causa.
   test.beforeEach(({}, testInfo) => { testInfo.setTimeout(90_000); });
+
+  /**
+   * Arma la vista previa de lo que se le mandaría a Xubio por un lote de abonos.
+   *
+   * ⚠️ Pasa por **`/abonos/facturar/preview`** y no por un endpoint propio de Xubio: desde que
+   * facturar y emitir son una sola operación, no hay un segundo camino a la emisión. Un
+   * endpoint de preview aparte habría quedado vivo solo para los tests, que es la peor razón
+   * para mantener superficie pública.
+   * @param api Cliente autenticado.
+   * @param ids Abonos del lote.
+   * @returns La parte `xubio` del preview, o null si no se pudo armar.
+   */
+  async function previewXubio(api: APIRequestContext, ids: number[]) {
+    const res = await api.post(`${APP_ENDPOINTS.abonos}/facturar/preview`, {
+      data: { ids, anio: 2031, mes: 11 },
+    });
+    if (res.status() !== 200) return null;
+    return (await res.json()).data.xubio;
+  }
 
   test('M26.1 - sin token → 401 en todas las rutas', async ({ unauthApi }) => {
     for (const ruta of ['estado', 'catalogos', 'preparacion', 'conciliacion/clientes']) {
@@ -329,24 +348,25 @@ test.describe('M26: Xubio (ERP)', () => {
     expect(cfg).not.toHaveProperty('provinciaId');
   });
 
-  test('M26.21 - la vista previa arma el comprobante y NO emite nada', async ({ adminApi }) => {
+  test('M26.21 - facturar muestra el comprobante que se va a emitir, y no emite nada', async ({ adminApi }) => {
+    // La vista previa de facturación es la MISMA pantalla donde se confirma: ahí se ve lo que
+    // se registra acá (una fila por abono, neto) y lo que se manda a Xubio (una factura por
+    // cliente + forma, con IVA). Son dos números distintos y no hay que confundirlos.
     const abonos = await expectSuccessData(await adminApi.get(`${APP_ENDPOINTS.abonos}?activo=true`), 200);
     const abono = abonos.find((a: { formaFacturacionId: number | null }) => a.formaFacturacionId != null);
     test.skip(!abono, 'No hay abonos activos con forma de facturación');
 
-    const res = await adminApi.post(`${APP_ENDPOINTS.xubio}/preview-emision`, {
-      data: { abonoIds: [abono.id], anio: 2026, mes: 12 }
-    });
+    const data = await previewXubio(adminApi, [abono.id]);
 
     // Dos respuestas válidas y el test acepta las dos: o arma, o el portón explica por qué no.
     // Cuál sea depende de qué esté mapeado, que es estado del ambiente.
-    if (res.status() === 409) {
-      const body = await res.json();
-      expect(body.message).toContain('No se puede facturar');
+    expect(data).toBeTruthy();
+    if (!data.comprobantes?.length) {
+      expect(data.puedeEmitir === false || data.disponible === false).toBe(true);
+      expect(data.motivo).toBeTruthy();
       return;
     }
 
-    const data = await expectSuccessData(res, 200);
     expect(data.comprobantes).toHaveLength(1);
     const c = data.comprobantes[0];
 
@@ -355,7 +375,7 @@ test.describe('M26: Xubio (ERP)', () => {
     expect(c.lineas[0].abonoId).toBe(abono.id);
 
     // Los campos que más fácil se mandan mal porque nadie los mira.
-    expect(c.payload.externalId).toBe(`SI-202612-C${abono.clienteId}-F${abono.formaFacturacionId}`);
+    expect(c.payload.externalId).toBe(`SI-203111-C${abono.clienteId}-F${abono.formaFacturacionId}`);
     expect(c.payload.tipo).toBe(1);
     expect(c.payload.cotizacion).toBe(1);
     expect(c.payload.puntoVenta).not.toBeNull();
@@ -388,26 +408,6 @@ test.describe('M26: Xubio (ERP)', () => {
     expect(typeof data.cotizacion).toBe('number');
   });
 
-  test('M26.22 - la vista previa EXIGE los abonos: no arma «todo lo activo» sola', async ({ adminApi }) => {
-    // Sin esto, un lote vacío armaría los comprobantes de la empresa entera, que es
-    // exactamente el descuido que termina en una emisión masiva por accidente.
-    await expectError(await adminApi.post(`${APP_ENDPOINTS.xubio}/preview-emision`, { data: { anio: 2026, mes: 12 } }), 422);
-    await expectError(await adminApi.post(`${APP_ENDPOINTS.xubio}/preview-emision`, { data: { abonoIds: [], anio: 2026, mes: 12 } }), 422);
-    await expectError(await adminApi.post(`${APP_ENDPOINTS.xubio}/preview-emision`, { data: { abonoIds: [1], mes: 12 } }), 422);
-  });
-
-  test('M26.23 - emitir es una capability APARTE de leer y de configurar', async ({ authedApi }) => {
-    // Crear comprobantes fiscales en el ERP real no es lo mismo que preparar el mapeo ni que
-    // cargar credenciales: es irreversible. Mismo criterio que separa `servidores:deploy-config`
-    // de `servidores:deploy-ejecutar`. Al desplegar solo la tiene el rol Administrador por el
-    // comodín `*`; se reparte a mano desde Roles.
-    const res = await authedApi.post(`${APP_ENDPOINTS.xubio}/emitir`, {
-      data: { abonoIds: [1], anio: 2026, mes: 12 },
-    });
-    const body = await expectError(res, 403);
-    expect(body.message).toContain('xubio:emitir');
-  });
-
   test('M26.24 - resolver una emisión trabada también pide `xubio:emitir`', async ({ authedApi }) => {
     // Declarar que un comprobante existe (o que no) decide el desenlace de un acto fiscal y
     // libera —o no— el externalId que protege del duplicado. Eso es emitir, no leer.
@@ -416,17 +416,6 @@ test.describe('M26: Xubio (ERP)', () => {
     });
     const body = await expectError(res, 403);
     expect(body.message).toContain('xubio:emitir');
-  });
-
-  test('M26.25 - emitir EXIGE el lote y el período: nunca factura «todo lo activo»', async ({ adminApi }) => {
-    // ⚠️ Los cuatro casos son inválidos a propósito: el validator corta antes del service, así
-    // que ninguno llega a Xubio. Un lote vacío que se interpretara como «todos» sería la forma
-    // más cara de equivocarse que tiene este sistema.
-    const ruta = `${APP_ENDPOINTS.xubio}/emitir`;
-    await expectError(await adminApi.post(ruta, { data: {} }), 422);
-    await expectError(await adminApi.post(ruta, { data: { anio: 2026, mes: 12 } }), 422);
-    await expectError(await adminApi.post(ruta, { data: { abonoIds: [], anio: 2026, mes: 12 } }), 422);
-    await expectError(await adminApi.post(ruta, { data: { abonoIds: [1], anio: 2026 } }), 422);
   });
 
   test('M26.26 - el historial de emisiones separa las que quedaron en duda', async ({ adminApi }) => {
@@ -503,12 +492,8 @@ test.describe('M26: Xubio (ERP)', () => {
     const abono = abonos.find((a: { formaFacturacionId: number | null }) => a.formaFacturacionId != null);
     test.skip(!abono, 'No hay abonos activos con forma de facturación');
 
-    const res = await adminApi.post(`${APP_ENDPOINTS.xubio}/preview-emision`, {
-      data: { abonoIds: [abono.id], anio: 2026, mes: 12 },
-    });
-    test.skip(res.status() === 409, 'El portón está cerrado en este ambiente');
-
-    const data = await expectSuccessData(res, 200);
+    const data = await previewXubio(adminApi, [abono.id]);
+    test.skip(!data?.comprobantes?.length, 'El portón está cerrado en este ambiente');
     const { payload } = data.comprobantes[0];
     for (const [k, v] of Object.entries(payload)) {
       expect(v, `la clave ${k} viaja en null`).not.toBeNull();
@@ -559,12 +544,8 @@ test.describe('M26: Xubio (ERP)', () => {
     for (const a of abonos) if (a.formaFacturacionId) porForma.set(a.formaFacturacionId, a.id);
     test.skip(porForma.size === 0, 'No hay abonos activos con forma de facturación');
 
-    const res = await adminApi.post(`${APP_ENDPOINTS.xubio}/preview-emision`, {
-      data: { abonoIds: [...porForma.values()], anio: 2026, mes: 12 },
-    });
-    test.skip(res.status() === 409, 'El portón está cerrado en este ambiente');
-
-    const data = await expectSuccessData(res, 200);
+    const data = await previewXubio(adminApi, [...porForma.values()]);
+    test.skip(!data?.comprobantes?.length, 'El portón está cerrado en este ambiente');
     expect(data.comprobantes.length).toBeGreaterThan(0);
     for (const c of data.comprobantes) {
       expect(['/facturar', '/comprobanteVentaBean']).toContain(c.path);
@@ -593,12 +574,8 @@ test.describe('M26: Xubio (ERP)', () => {
     const ids = abonos.map((a: { id: number }) => a.id);
     test.skip(ids.length < 2, 'Hacen falta al menos 2 abonos activos');
 
-    const res = await adminApi.post(`${APP_ENDPOINTS.xubio}/preview-emision`, {
-      data: { abonoIds: ids, anio: 2026, mes: 12 },
-    });
-    test.skip(res.status() === 409, 'El portón está cerrado en este ambiente');
-
-    const data = await expectSuccessData(res, 200);
+    const data = await previewXubio(adminApi, ids);
+    test.skip(!data?.comprobantes?.length, 'El portón está cerrado en este ambiente');
     const numeros = data.comprobantes
       .map((c: { numeroDocumento: string | null }) => c.numeroDocumento)
       .filter(Boolean) as string[];
@@ -630,12 +607,8 @@ test.describe('M26: Xubio (ERP)', () => {
     const abono = abonos.find((a: { formaFacturacionId: number | null }) => a.formaFacturacionId != null);
     test.skip(!abono, 'No hay abonos activos con forma de facturación');
 
-    const res = await adminApi.post(`${APP_ENDPOINTS.xubio}/preview-emision`, {
-      data: { abonoIds: [abono.id], anio: 2026, mes: 12 },
-    });
-    test.skip(res.status() === 409, 'El portón está cerrado en este ambiente');
-
-    const data = await expectSuccessData(res, 200);
+    const data = await previewXubio(adminApi, [abono.id]);
+    test.skip(!data?.comprobantes?.length, 'El portón está cerrado en este ambiente');
     const c = data.comprobantes[0];
     expect(typeof c.pideCae).toBe('boolean');
     expect(c.puntoVentaNombre).toBeTruthy();

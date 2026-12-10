@@ -127,7 +127,7 @@ test.describe('M11: Abonos', () => {
 
     // 1. Facturar.
     const first = await adminApi.post(`${APP_ENDPOINTS.abonos}/facturar`, {
-      data: { ids: [abono.id], ...periodo, operationId: opId() },
+      data: { ids: [abono.id], ...periodo, operationId: opId(), emitirEnXubio: false },
     });
     const fBody = await expectSuccess(first, 200);
     expect(fBody.data.facturados).toBe(1);
@@ -135,7 +135,7 @@ test.describe('M11: Abonos', () => {
 
     // 2. Re-facturar el mismo período → 0 facturados, 1 omitido.
     const second = await adminApi.post(`${APP_ENDPOINTS.abonos}/facturar`, {
-      data: { ids: [abono.id], ...periodo, operationId: opId() },
+      data: { ids: [abono.id], ...periodo, operationId: opId(), emitirEnXubio: false },
     });
     const sBody = await expectSuccess(second, 200);
     expect(sBody.data.facturados).toBe(0);
@@ -155,7 +155,7 @@ test.describe('M11: Abonos', () => {
     expect(aBody.data.motivoAnulacion).toBe('Facturación de prueba E2E');
 
     const third = await adminApi.post(`${APP_ENDPOINTS.abonos}/facturar`, {
-      data: { ids: [abono.id], ...periodo, operationId: opId() },
+      data: { ids: [abono.id], ...periodo, operationId: opId(), emitirEnXubio: false },
     });
     expect((await third.json()).data.facturados).toBe(1);
   });
@@ -218,96 +218,6 @@ test.describe('M11: Abonos', () => {
     expect(body.data).toHaveProperty('cotizacion');
   });
 
-  test('M11.17 - cambios desde la facturación: lo nuevo, lo modificado y las bajas', async ({ adminApi }) => {
-    // Tres abonos con tres destinos distintos. Todos en ARS para que la cotización no los
-    // mueva: lo que se prueba acá son las CUBETAS, no la conversión.
-    const aModificar = await createAbono(adminApi, { precio: 50000 });
-    const aDarDeBaja = await createAbono(adminApi, { precio: 60000 });
-
-    // Se factura un período propio (2031: lejos de cualquier dato real de la base).
-    await expectSuccess(await adminApi.post(`${APP_ENDPOINTS.abonos}/facturar`, {
-      data: { ids: [aModificar.id, aDarDeBaja.id], anio: 2031, mes: 3, operationId: opId() },
-    }), 200);
-
-    // Recién DESPUÉS de facturar pasan las tres cosas que el ERP tiene que registrar.
-    // El precio se mueve por el flujo de actualización (el PUT ya no lo acepta: ver M11.22).
-    // 50000 + 10% = 55000, que ya es múltiplo de la centena y el redondeo no lo toca.
-    await expectSuccess(await adminApi.post(`${APP_ENDPOINTS.abonos}/actualizar`, {
-      data: { ids: [aModificar.id], porcentaje: '10', operationId: opId() },
-    }), 200);
-    await expectSuccess(await adminApi.patch(`${APP_ENDPOINTS.abonos}/${aDarDeBaja.id}/active`), 200);
-    const recienCreado = await createAbono(adminApi, { precio: 12345 });
-
-    const { data } = await expectSuccess(await adminApi.get(`${APP_ENDPOINTS.abonos}/cambios`), 200);
-
-    // 1. MODIFICADO: con el precio de antes y el de ahora, para poder corregirlo en el ERP.
-    const mod = data.modificados.find((r: { abonoId: number }) => r.abonoId === aModificar.id);
-    expect(mod).toBeTruthy();
-    expect(mod.cambios).toContain('precio');
-    expect(mod.anterior.precio).toBe(50000);
-    expect(mod.precio).toBe(55000);
-
-    // 2. BAJA: estaba facturado y dejó de estar vigente.
-    const baja = data.bajas.find((r: { abonoId: number }) => r.abonoId === aDarDeBaja.id);
-    expect(baja).toBeTruthy();
-    expect(baja.motivoBaja).toBe('inactivo');
-    expect(baja.anterior.precio).toBe(60000);
-
-    // 3. NUEVO: activo y sin facturar nunca.
-    const nuevo = data.nuevos.find((r: { abonoId: number }) => r.abonoId === recienCreado.id);
-    expect(nuevo).toBeTruthy();
-    expect(nuevo.anterior).toBeNull();
-
-    // Y lo que NO cambió no aparece en ninguna cubeta: el listado es solo lo accionable.
-    const quieto = await createAbono(adminApi, { precio: 31000 });
-    await expectSuccess(await adminApi.post(`${APP_ENDPOINTS.abonos}/facturar`, {
-      data: { ids: [quieto.id], anio: 2031, mes: 3, operationId: opId() },
-    }), 200);
-    const segunda = (await expectSuccess(await adminApi.get(`${APP_ENDPOINTS.abonos}/cambios`), 200)).data;
-    const todas = [...segunda.nuevos, ...segunda.modificados, ...segunda.bajas];
-    expect(todas.find((r: { abonoId: number }) => r.abonoId === quieto.id)).toBeUndefined();
-  });
-
-  test('M11.19 - marcar como cargado en el ERP, y que la marca CADUQUE si vuelve a cambiar', async ({ adminApi }) => {
-    const abono = await createAbono(adminApi, { precio: 40000 });
-    await expectSuccess(await adminApi.post(`${APP_ENDPOINTS.abonos}/facturar`, {
-      data: { ids: [abono.id], anio: 2032, mes: 1, operationId: opId() },
-    }), 200);
-    // Un cambio para tener algo que cargar en el ERP: 40000 + 10% = 44000.
-    await expectSuccess(await adminApi.post(`${APP_ENDPOINTS.abonos}/actualizar`, {
-      data: { ids: [abono.id], porcentaje: '10', operationId: opId() },
-    }), 200);
-
-    /** La fila del parte para este abono. */
-    const fila = async () => {
-      const { data } = await expectSuccess(await adminApi.get(`${APP_ENDPOINTS.abonos}/cambios`), 200);
-      return [...data.nuevos, ...data.modificados, ...data.bajas]
-        .find((r: { abonoId: number }) => r.abonoId === abono.id);
-    };
-
-    expect((await fila()).marcado).toBe(false);
-
-    await expectSuccess(await adminApi.post(`${APP_ENDPOINTS.abonos}/cambios/${abono.id}/marcar`), 200);
-    const marcada = await fila();
-    expect(marcada.marcado).toBe(true);
-    expect(marcada.marcadoAt).toBeTruthy();
-
-    // 🔑 Lo que hace que marcar sirva: si el abono VUELVE a cambiar, la marca caduca sola. Con
-    // una marca por id, este segundo cambio quedaría tachado y no llegaría nunca al ERP.
-    await expectSuccess(await adminApi.post(`${APP_ENDPOINTS.abonos}/actualizar`, {
-      data: { ids: [abono.id], porcentaje: '10', operationId: opId() },
-    }), 200);
-    const otraVez = await fila();
-    expect(otraVez.marcado).toBe(false);
-    expect(otraVez.precio).toBe(48400);
-
-    // Marcar de nuevo PISA la marca vieja (una por abono), y destildar la borra.
-    await expectSuccess(await adminApi.post(`${APP_ENDPOINTS.abonos}/cambios/${abono.id}/marcar`), 200);
-    expect((await fila()).marcado).toBe(true);
-    await expectSuccess(await adminApi.delete(`${APP_ENDPOINTS.abonos}/cambios/${abono.id}/marcar`), 200);
-    expect((await fila()).marcado).toBe(false);
-  });
-
   test('M11.22 - el PUT NO cambia el precio: el monto solo se mueve por la actualización', async ({ adminApi }) => {
     // Era un camino paralelo que cambiaba la plata sin escribir en `abono_actualizaciones`,
     // la bitácora con la que se audita cuánto se le cobra a cada cliente. El formulario de la
@@ -332,44 +242,6 @@ test.describe('M11: Abonos', () => {
     // Y no inventó una fila de historial para justificar un cambio que no pasó.
     const hist = await expectSuccess(await adminApi.get(`${APP_ENDPOINTS.abonos}/${abono.id}/actualizaciones`), 200);
     expect(hist.data).toHaveLength(0);
-  });
-
-  test('M11.20 - marcar exige `abonos:update`: con solo lectura no se puede tachar', async ({ authedApi }) => {
-    // El fixture no tiene ninguna capability de abonos: ni lee el parte ni marca.
-    await expectError(await authedApi.get(`${APP_ENDPOINTS.abonos}/cambios`), 403);
-    await expectError(await authedApi.post(`${APP_ENDPOINTS.abonos}/cambios/1/marcar`), 403);
-  });
-
-  test('M11.18 - un abono en USD aparece si se movió la COTIZACIÓN, y lo dice', async ({ adminApi }) => {
-    // Decisión del negocio: lo que importa es el monto EN PESOS, que es lo que va a la factura
-    // del ERP. Entonces un abono en USD con el mismo precio igual cambió si se movió el dólar.
-    // Sin `cambios` el listado sería ilegible: hay que poder separar «subió el precio» de
-    // «solo se movió el dólar».
-    const configs = (await expectSuccess(await adminApi.get(APP_ENDPOINTS.appConfig), 200)).data;
-    const original = Number(configs.find((c: { name: string }) => c.name === 'COTIZACION_DOLAR').value);
-    const dolarizado = await createAbono(adminApi, { moneda: 'USD', precio: 200 });
-
-    await expectSuccess(await adminApi.post(`${APP_ENDPOINTS.abonos}/facturar`, {
-      data: { ids: [dolarizado.id], anio: 2031, mes: 4, operationId: opId() },
-    }), 200);
-
-    await expectSuccess(await adminApi.put(APP_ENDPOINTS.appConfig, {
-      data: { name: 'COTIZACION_DOLAR', value: String(original + 500) },
-    }), 200);
-    try {
-      const { data } = await expectSuccess(await adminApi.get(`${APP_ENDPOINTS.abonos}/cambios`), 200);
-      const fila = data.modificados.find((r: { abonoId: number }) => r.abonoId === dolarizado.id);
-      expect(fila).toBeTruthy();
-      // El precio en USD NO cambió: la fila existe por la cotización, y así lo dice.
-      expect(fila.cambios).toContain('cotizacion');
-      expect(fila.cambios).toContain('montoPesos');
-      expect(fila.cambios).not.toContain('precio');
-      expect(fila.precio).toBe(200);
-      expect(fila.montoPesos).toBeGreaterThan(fila.anterior.montoPesos);
-    } finally {
-      // La cotización es GLOBAL: dejarla movida rompería cualquier test que corra después.
-      await adminApi.put(APP_ENDPOINTS.appConfig, { data: { name: 'COTIZACION_DOLAR', value: String(original) } });
-    }
   });
 
   test('M11.21 - el listado filtra por forma de facturación', async ({ adminApi }) => {

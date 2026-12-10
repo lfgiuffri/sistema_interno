@@ -36,10 +36,11 @@ export default [
         metodo: 'GET',
         path: '/users',
         entrada: {
-            name: texto('Filtrar por nombre.'),
-            username: texto('Filtrar por nombre de usuario.'),
-            roles: texto('Ids de rol separados por coma.'),
-            roleLabels: texto('Nombres de rol separados por coma.'),
+            // ⚠️ Un solo buscador, y es el único filtro que el backend aplica de verdad.
+            // Antes figuraban `name`, `username`, `roles` y `roleLabels`: ninguno hacía nada,
+            // así que una búsqueda devolvía el listado entero y parecía que no había resultados
+            // que coincidieran.
+            search: texto('Busca en nombre, apellido, email y username. Varias palabras: TODAS tienen que aparecer, cada una en alguno de esos campos.'),
             order: texto('Columna por la que ordenar.'),
             order_type: opcion(['ASC', 'DESC'], 'Dirección del orden.'),
             ...PAGINACION
@@ -823,21 +824,6 @@ export default [
             depositoId: { type: ['integer', 'null'], description: 'Depósito de Xubio.' },
             tipoComprobante: { type: 'integer', minimum: 1, maximum: 6, description: '1 = Factura (el único caso hoy).' }
         }
-    },
-    {
-        nombre: 'xubio_preview_emision',
-        capability: 'xubio:read',
-        escribe: false,
-        descripcion: 'FASE 2: arma el comprobante que se le mandaría a Xubio y lo devuelve SIN emitirlo. NO escribe en Xubio ni acá. Agrupa en un comprobante por cliente + forma de facturación, con una LÍNEA POR ABONO (verificado contra una factura real). Devuelve el payload completo campo por campo, los montos ya convertidos a pesos y el IVA de cada línea según la tasa del producto. ⚠️ Pasa primero por el portón: si falta mapear algo da 409 diciendo qué. ⚠️ `abonoIds` es obligatorio — armar los comprobantes de «todo lo activo» sin pedirlo es el descuido que termina en una emisión masiva por accidente.',
-        metodo: 'POST',
-        path: '/xubio/preview-emision',
-        entrada: {
-            abonoIds: { type: 'array', items: { type: 'integer', minimum: 1 }, description: 'Abonos a incluir. Obligatorio.' },
-            anio: { type: 'integer', minimum: 2000, maximum: 2100, description: 'Año del período.' },
-            mes: { type: 'integer', minimum: 1, maximum: 12, description: 'Mes del período.' },
-            fecha: { type: 'string', description: 'Fecha del comprobante (YYYY-MM-DD). Por defecto hoy.' }
-        },
-        requeridos: ['abonoIds', 'anio', 'mes']
     },
     {
         nombre: 'xubio_validar_emision',

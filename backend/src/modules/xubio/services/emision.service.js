@@ -347,7 +347,7 @@ export const emitir = async (models, { abonoIds, anio, mes, fecha = null, userId
     }
 
     // ── Registro interno de la facturación de lo que salió bien ──
-    let facturacion = { registradas: 0, aviso: null };
+    let facturacion = { registradas: 0, total: 0, aviso: null };
     if (emitidos.length) {
         try {
             facturacion = await registrarFacturacion(models, emitidos, { anio, mes, userId });
@@ -356,6 +356,7 @@ export const emitir = async (models, { abonoIds, anio, mes, fecha = null, userId
             // mentir sobre lo más importante que pasó en esta llamada.
             facturacion = {
                 registradas: 0,
+                total: 0,
                 aviso: `Los comprobantes se emitieron en Xubio, pero NO se pudo registrar la facturación `
                     + `interna (${e.message}). Registrá el período desde Abonos → Facturar.`
             };
@@ -420,6 +421,9 @@ const registrarFacturacion = async (models, emitidos, { anio, mes, userId }) => 
 
     return {
         registradas: r.facturados,
+        // El total INTERNO (neto, en pesos), que no es el del comprobante: ése incluye IVA.
+        // Mezclarlos daría un «total facturado» que no coincide con ninguna de las dos cosas.
+        total: r.total,
         aviso: r.omitidos ? `${r.omitidos} abono(s) ya tenían facturación registrada para el período.` : null
     };
 };

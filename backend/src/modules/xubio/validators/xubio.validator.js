@@ -108,41 +108,6 @@ export const validateValidarEmision = [
     validator
 ];
 
-/**
- * Vista previa de emisión: los abonos y el período.
- *
- * `abonoIds` es OBLIGATORIO acá, al revés que en `validar-emision`: armar los comprobantes de
- * «todo lo activo» sin que nadie lo haya pedido explícitamente es exactamente el descuido que
- * termina en una emisión masiva por accidente.
- */
-export const validatePreviewEmision = [
-    body('abonoIds').isArray({ min: 1, max: 1000 }).withMessage('Hace falta la lista de abonos'),
-    body('abonoIds.*').isInt({ min: 1 }).toInt(),
-    body('anio').isInt({ min: 2000, max: 2100 }).toInt(),
-    body('mes').isInt({ min: 1, max: 12 }).toInt(),
-    body('fecha').optional({ values: 'undefined' }).isDate().withMessage('fecha tiene que ser YYYY-MM-DD'),
-    validator
-];
-
-/**
- * EMITIR. Mismos requisitos que la vista previa —el lote va explícito, nunca «todo lo
- * activo»— más la etiqueta opcional de la corrida.
- *
- * ⚠️ `operationId` NO es la protección contra duplicados y por eso es opcional: la protección
- * real es el índice UNIQUE sobre `xubio_comprobantes.externalId`, que corta antes de llegar a
- * Xubio aunque el cliente mande una etiqueta nueva en cada intento. Acá sirve para agrupar el
- * registro de una corrida.
- */
-export const validateEmitir = [
-    body('abonoIds').isArray({ min: 1, max: 1000 }).withMessage('Hace falta la lista de abonos'),
-    body('abonoIds.*').isInt({ min: 1 }).toInt(),
-    body('anio').isInt({ min: 2000, max: 2100 }).toInt(),
-    body('mes').isInt({ min: 1, max: 12 }).toInt(),
-    body('fecha').optional({ values: 'undefined' }).isDate().withMessage('fecha tiene que ser YYYY-MM-DD'),
-    body('operationId').optional().isString().trim().isLength({ min: 8, max: 64 }),
-    validator
-];
-
 /** Filtros del historial de emisiones. */
 export const validateEmisiones = [
     query('anio').optional().isInt({ min: 2000, max: 2100 }).toInt(),

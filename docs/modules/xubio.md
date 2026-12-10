@@ -3,6 +3,12 @@
 Estado: **Fase 3 (emisión)**. Conecta, mapea nuestras entidades contra las suyas, arma el
 comprobante para que se pueda revisar y **lo emite**.
 
+⚠️ **Dónde está cada cosa.** Este módulo tiene UNA pantalla: Administración → Xubio (conexión,
+credenciales y mapeo). **La emisión no vive acá**: se dispara desde **Abonos → Facturar**,
+porque facturar y emitir son una sola operación. No existe un `POST /xubio/emitir`; el camino de
+escritura es `POST /abonos/facturar`. Un segundo endpoint para emitir sería exactamente la
+separación que esta unificación vino a sacar.
+
 ⚠️ **Desde la fase 3 este módulo escribe en la empresa REAL de Xubio**, que no tiene ambiente
 de pruebas. La escritura está encerrada en una sola función (`api.service.escribir()`: solo
 POST, solo contra una lista blanca de paths) y detrás de una capability propia,
@@ -214,7 +220,7 @@ al vault y afecta a todos los secretos, no solo a estos.
 |------------|----------|
 | `xubio:read` | Estado, catálogos, conciliación, vista previa y el historial de emisiones |
 | `xubio:config` | Cargar o borrar las credenciales, y escribir el mapeo |
-| `xubio:emitir` | **Emitir comprobantes en el ERP real** y resolver una emisión trabada |
+| `xubio:emitir` | **Emitir comprobantes en el ERP real** (al facturar) y resolver una emisión trabada |
 
 Son tres y no una porque son decisiones distintas. Quien carga las credenciales elige **contra
 qué empresa de Xubio** trabaja todo el sistema, y eso decide a quién se le factura: no es lo
@@ -247,8 +253,6 @@ PUT    /xubio/mapeo/:tipo               aplica un mapeo en lote              (xu
 GET    /xubio/config                    configuración global del comprobante
 PUT    /xubio/config                    la guarda                            (xubio:config)
 POST   /xubio/validar-emision           EL PORTÓN: ¿se puede facturar este lote?
-POST   /xubio/preview-emision           arma el comprobante SIN emitirlo
-POST   /xubio/emitir                    EMITE EN XUBIO. Irreversible.        (xubio:emitir)
 GET    /xubio/emisiones                 historial de lo emitido
 GET    /xubio/emisiones/:id             el payload que se mandó y la respuesta
 PATCH  /xubio/emisiones/:id/resolver    destraba una emisión en duda         (xubio:emitir)
@@ -718,9 +722,15 @@ comprobar si aparece un límite.
 
 ## FASE 2: armar el comprobante sin emitirlo
 
-`POST /xubio/preview-emision` (`xubio:read`) + `views/xubio/EmisionPage.vue`
-(**Administración → Emisión en Xubio**). Devuelve el payload exacto que viajaría, campo por
-campo. **No escribe en Xubio ni acá.**
+`armado.service.js`. **No tiene endpoint ni pantalla propios**: la vista previa vive dentro del
+modal de **Facturar** de abonos (`POST /abonos/facturar/preview` la devuelve en `xubio`),
+porque facturar y emitir son una sola operación. Devuelve el payload exacto que viajaría, campo
+por campo. **No escribe en Xubio ni acá.**
+
+⚠️ La vista previa muestra **dos cosas distintas** y confundirlas es fácil: lo que se registra
+en el sistema (una fila por ABONO, al precio en pesos **neto**) y lo que se le manda a Xubio
+(una factura por **cliente + forma de facturación**, con IVA). Los totales no coinciden y está
+bien; van etiquetados justamente para que nadie lea la diferencia como un descuadre.
 
 Existe porque Xubio no tiene ambiente de pruebas y un comprobante mal emitido no se edita: hay
 que hacer una nota de crédito y para entonces el número fiscal ya salió. Ésta es la única
@@ -732,7 +742,7 @@ Pasa PRIMERO por `exigirMapeoCompleto`, que lanza 409. No es redundante con la p
 mapeo: una vista previa de algo que no se puede emitir invita a revisar números que nunca van a
 salir, y peor, a creer que están bien.
 
-⚠️ **`abonoIds` es obligatorio**, al revés que en `/validar-emision`. Armar los comprobantes de
+⚠️ **El lote es obligatorio**, al revés que en `/validar-emision`. Armar los comprobantes de
 «todo lo activo» sin que nadie lo haya pedido es el descuido que termina en una emisión masiva
 por accidente. Lo cubre M26.22.
 
@@ -789,9 +799,33 @@ esperar a `me.loaded` y recién ahí decidir. No lo agarra `vue-tsc` ni un test 
 
 ## FASE 3: emitir
 
-`POST /xubio/emitir` (`xubio:emitir`) — `services/emision.service.js`, modelo
-`XubioComprobante`, migración `0023`. Misma pantalla que la vista previa: el botón de emitir
-aparece **debajo** del comprobante armado, nunca antes.
+`services/emision.service.js`, modelo `XubioComprobante`, migración `0023`.
+
+⚠️ **No hay un `POST /xubio/emitir`.** Emitir se dispara desde **`POST /abonos/facturar`**:
+facturar y emitir son UNA operación. Un segundo camino a la escritura sería la separación que
+esto vino a sacar —dos lugares desde donde mandar una factura, cada uno con sus propias
+reglas— y el día que uno se olvide de registrar la facturación interna, nadie se entera hasta
+que el parte del mes no cierre.
+
+En la pantalla, el botón de facturar aparece **debajo** del comprobante armado, nunca antes.
+
+### Si Xubio no puede emitir, no se factura
+
+Decisión del negocio, y es la que hace que unificar sirva: si un comprobante lo rechaza Xubio,
+ese abono queda **sin facturar** y se reintenta cuando se resuelva. La alternativa —registrar
+igual y dejar la emisión pendiente— reintroduce exactamente los dos estados desalineados que
+esto vino a sacar.
+
+No lo decide el orquestador: lo garantiza este service, que registra la facturación interna
+**solo de los comprobantes que efectivamente se emitieron**. Y si el portón está cerrado, el
+botón de facturar está apagado y el cartel dice qué falta.
+
+**La excepción es Xubio sin configurar.** Sin credenciales o sin el módulo montado se factura
+solo en el sistema: el módulo `xubio` es pluggable y facturar no puede dejar de funcionar en
+una instalación que no lo use. La respuesta lo dice y la vista previa lo avisa ANTES de
+confirmar. `emitirEnXubio: false` fuerza ese camino, y **la pantalla nunca lo manda**: existe
+para una instalación sin el ERP y para la suite e2e, que factura abonos de prueba y sin eso
+intentaría crear facturas REALES en cada corrida.
 
 ### El orden de las operaciones no es casual
 
@@ -849,9 +883,9 @@ la bitácora en algo editable, que es justo lo que no puede ser (409).
 ### Por qué emitir también registra la facturación interna
 
 Cada fila de `facturaciones` es, por diseño, **«lo que el ERP sabe»**: sobre eso se calcula
-`GET /abonos/cambios`. Emitir sin registrar dejaría dos verdades sobre el mismo mes y ese parte
-empezaría a mostrar como «nuevo» todo lo ya facturado. El vínculo es
-`facturaciones.xubioComprobanteId`.
+el listado de Facturaciones. Emitir sin registrar dejaría dos verdades sobre el mismo mes. El
+vínculo es `facturaciones.xubioComprobanteId`, y es lo que muestra la columna **Xubio** de ese
+listado: el número de comprobante y el CAE, o un guion si no se emitió.
 
 Se registra **después** de emitir y de forma **no fatal**: si falla, la emisión ya ocurrió y
 decir que falló sería mentir sobre lo más importante que pasó en la llamada. Se avisa en
@@ -888,19 +922,18 @@ comprobantes» no alcanza para darse cuenta de que uno no iba.
 
 ### Lo que NO está en el MCP, a propósito
 
-`POST /xubio/emitir` y `PATCH /xubio/emisiones/:id/resolver` están en las `EXCLUIDAS` del
-auditor de cobertura. El primero porque la decisión se toma mirando el payload completo —
-cientos de líneas de JSON por lote—, y eso se revisa en una pantalla, no en un cuadro de
-confirmación. El segundo porque se resuelve **abriendo Xubio y mirando**, y ni el modelo ni el
-MCP pueden hacer eso; equivocarse duplica una factura o esconde una emitida. El historial sí
-está (`xubio_emisiones`, `xubio_emision_ver`).
+`PATCH /xubio/emisiones/:id/resolver` está en las `EXCLUIDAS` del auditor de cobertura: se
+resuelve **abriendo Xubio y mirando**, y ni el modelo ni el MCP pueden hacer eso; equivocarse
+duplica una factura o esconde una emitida. El historial sí está (`xubio_emisiones`,
+`xubio_emision_ver`), y facturar también (`abonos_facturar_preview` / `_aplicar`), con su
+preview obligatorio, su token y la confirmación de una persona — su advertencia dice que emite
+en el ERP real.
 
 ### Cómo se verificó sin tocar Xubio
 
-Los tests M26 **no pueden** llamar a `POST /xubio/emitir` con un payload que pueda llegar a ser
-válido: el fixture `adminApi` tiene el comodín `*` y emitiría facturas reales a clientes reales
-en cada corrida. Solo se prueba lo que el validator rechaza antes del service (422) y lo que la
-capability rechaza antes del validator (403).
+Los tests **no pueden** llamar a `POST /abonos/facturar` sin `emitirEnXubio: false`: el fixture
+`adminApi` tiene el comodín `*` y emitiría facturas reales a clientes reales en cada corrida.
+Lo que se prueba es la vista previa, que no escribe nada.
 
 El camino feliz se verificó aparte, con la API de Xubio reemplazada por un **stub local que
 reenvía los GET a Xubio real e intercepta el POST**. Así se comprobaron los seis caminos:

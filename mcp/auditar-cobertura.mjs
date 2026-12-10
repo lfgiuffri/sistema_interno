@@ -48,9 +48,6 @@ const EXCLUIDAS = {
     'DELETE /empleados/:x/archivos/:x': 'va con la subida',
     'GET /empleados/archivos/:x': 'descarga binaria',
     'PUT /xubio/credenciales': 'un Client Secret escrito en un chat queda en la conversación: se carga desde la pantalla',
-    'POST /xubio/emitir': 'emite comprobantes fiscales IRREVERSIBLES en el ERP real. La decisión se toma mirando '
-        + 'el payload completo en la vista previa, que son cientos de líneas de JSON por lote: eso se revisa en '
-        + 'una pantalla, no en un cuadro de confirmación. No hay camino desde el MCP a propósito',
     'PATCH /xubio/emisiones/:x/resolver': 'declara si un comprobante existe o no en Xubio cuando el sistema no lo '
         + 'pudo confirmar. Se resuelve ABRIENDO Xubio y mirando; ni el modelo ni el MCP pueden hacer eso, y '
         + 'equivocarse duplica una factura o esconde una emitida'

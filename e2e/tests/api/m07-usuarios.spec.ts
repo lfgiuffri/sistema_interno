@@ -140,10 +140,28 @@ test.describe('M7: Usuarios', () => {
     expect(fresh.username).toBe(me.username);
   });
 
-  test('M7.11 - búsqueda por username encuentra al admin', async ({ adminApi }) => {
-    const res = await adminApi.get(`${APP_ENDPOINTS.users}?search=${ADMIN_USERNAME}`);
-    const body = await expectSuccess(res, 200);
-    const usernames = body.data.users.map((u: { username: string }) => u.username);
+  test('M7.11 - la búsqueda FILTRA: encuentra al admin y descarta lo que no coincide', async ({ adminApi }) => {
+    // ⚠️ La versión anterior de este test solo pedía que el admin estuviera en la lista, y eso
+    // pasaba **también con la búsqueda rota**: el parámetro se descartaba en el servidor y
+    // venían todos los usuarios, admin incluido. Lo que lo hacía fallar era otra cosa —con
+    // suficientes usuarios de prueba, el admin se caía de la primera página—, así que el test
+    // señalaba un problema que no era y tapaba el de verdad durante meses.
+    //
+    // Lo que prueba que la búsqueda existe es el caso NEGATIVO: una búsqueda sin coincidencias
+    // tiene que dar CERO. Con el bug puesto daba 30.
+    const vacia = await expectSuccess(await adminApi.get(`${APP_ENDPOINTS.users}?search=zzz-no-existe-${Date.now()}`), 200);
+    expect(vacia.data.users).toHaveLength(0);
+    expect(vacia.data.paginate.totalItems).toBe(0);
+
+    const todos = await expectSuccess(await adminApi.get(APP_ENDPOINTS.users), 200);
+    const res = await expectSuccess(await adminApi.get(`${APP_ENDPOINTS.users}?search=${ADMIN_USERNAME}`), 200);
+
+    const usernames = res.data.users.map((u: { username: string }) => u.username);
     expect(usernames).toContain(ADMIN_USERNAME);
+    // Y acota de verdad: con más de un usuario en la base, buscar tiene que devolver menos que
+    // no buscar. Ésta es la comparación que el bug no podía pasar.
+    if (todos.data.paginate.totalItems > 1) {
+      expect(res.data.paginate.totalItems).toBeLessThan(todos.data.paginate.totalItems);
+    }
   });
 });

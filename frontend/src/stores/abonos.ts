@@ -47,38 +47,49 @@ export interface AbonoFiltros {
   dir?: string
 }
 
-/** Una fila del parte de cambios para el ERP. */
-export interface CambioErp {
+/** Una línea del comprobante que se le mandaría a Xubio. */
+export interface LineaComprobante {
   abonoId: number
-  cliente: string | null
-  servicio: string | null
-  descripcion: string | null
-  formaFacturacion: string | null
-  moneda: string
+  descripcion: string
+  productoNombre: string
+  centroDeCostoNombre: string | null
+  monedaOrigen: 'ARS' | 'USD'
+  precioOrigen: number
   precio: number
-  montoPesos: number
-  /** Qué difiere contra lo facturado: 'precio' | 'moneda' | 'cliente' | 'servicio' | 'cotizacion' | 'montoPesos'. */
-  cambios: string[]
-  /** Solo en las bajas. */
-  motivoBaja?: 'inactivo' | 'eliminado'
-  /** Ya se cargó en el ERP. Caduca sola si el abono vuelve a cambiar. */
-  marcado: boolean
-  marcadoAt: string | null
-  /** El snapshot facturado. null en los nuevos (nunca se facturaron). */
-  anterior: {
-    anio: number; mes: number; fecha: string
-    moneda: string; precio: number; cotizacion: number | null; montoPesos: number
-  } | null
+  iva: number
+  total: number
 }
 
-/** Respuesta de `GET /abonos/cambios`. */
-export interface CambiosErp {
-  cotizacion: number
-  periodo: { anio: number; mes: number } | null
-  totales: { nuevos: number; modificados: number; bajas: number }
-  nuevos: CambioErp[]
-  modificados: CambioErp[]
-  bajas: CambioErp[]
+/** Un comprobante armado: lo que va a ser UNA factura en Xubio. */
+export interface ComprobanteFactura {
+  clienteNombre: string
+  formaNombre: string
+  puntoVentaNombre: string | null
+  numeroDocumento: string | null
+  numeroOrigen: string | null
+  numeroFalta: string | null
+  pideCae: boolean
+  lineas: LineaComprobante[]
+  totales: { gravado: number; impuestos: number; total: number }
+  payload: Record<string, unknown>
+}
+
+/**
+ * La parte de Xubio del preview de facturación.
+ *
+ * `disponible: false` NO es un error: puede ser que la integración no esté instalada o sin
+ * credenciales, y en ese caso se factura igual, solo que sin emitir. El modal lo avisa ANTES
+ * de confirmar — descubrir después que no se emitió es el peor momento para enterarse.
+ */
+export interface XubioPreview {
+  disponible: boolean
+  puedeEmitir?: boolean
+  motivo?: string | null
+  bloqueantes?: { pieza: string; faltan: number; faltantes: string[] }[]
+  comprobantes?: ComprobanteFactura[]
+  totales?: { comprobantes: number; lineas: number; gravado: number; impuestos: number; total: number }
+  cotizacion?: number
+  redondeo?: number
 }
 
 export const useAbonosStore = defineStore('abonos', () => {
@@ -209,36 +220,6 @@ export const useAbonosStore = defineStore('abonos', () => {
     }
   }
 
-  /**
-   * Diferencias entre lo facturado y lo actual, para cargar en el ERP.
-   * No se cachea en el store: es una foto del momento y se pide al abrir la pantalla.
-   */
-  async function fetchCambios(): Promise<CambiosErp | null> {
-    try {
-      const { data } = await api.get('/abonos/cambios')
-      return data.success ? (data.data as CambiosErp) : null
-    } catch {
-      return null
-    }
-  }
-
-  /**
-   * Marca (o desmarca) una fila del parte como cargada en el ERP.
-   *
-   * El backend recalcula los valores que guarda: no se le mandan desde acá a propósito, para
-   * que una pantalla vieja no pueda tachar un precio que ya no existe.
-   */
-  async function marcarErp(abonoId: number, marcar: boolean) {
-    try {
-      const { data } = marcar
-        ? await api.post(`/abonos/cambios/${abonoId}/marcar`)
-        : await api.delete(`/abonos/cambios/${abonoId}/marcar`)
-      return { ok: !!data.success, message: data.message }
-    } catch (e) {
-      return { ok: false, message: apiErrorMessage(e) }
-    }
-  }
-
   function reset(): void {
     rows.value = []
     meta.value = null
@@ -248,7 +229,7 @@ export const useAbonosStore = defineStore('abonos', () => {
 
   return {
     rows, meta, resumen, loading, saving, error,
-    fetchAll, fetchOne, save, toggleActive, remove, fetchCambios, marcarErp,
+    fetchAll, fetchOne, save, toggleActive, remove,
     actualizarPreview, actualizarAplicar, facturarPreview, facturarAplicar,
     fetchFacturaciones, anularFacturacion, reset,
   }

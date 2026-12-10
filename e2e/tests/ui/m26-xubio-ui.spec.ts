@@ -14,6 +14,10 @@ import { expect, test } from '../../fixtures/app.fixture';
  * el principio del texto, y acá los nombres son razones sociales).
  */
 test.describe('M26 (UI) · Mapeo de Xubio', () => {
+  // La vista previa de facturación consulta los catálogos de Xubio: medido, hasta ~16 s en
+  // frío. Con el timeout por defecto de 30 s falla de forma intermitente y el síntoma no se
+  // parece a la causa.
+  test.beforeEach(({}, testInfo) => { testInfo.setTimeout(120_000); });
   test('M26.U1 · el select buscable abre, filtra por una palabra del medio y elige', async ({ adminPage }) => {
     const page = adminPage;
     await page.goto('http://localhost:8100/xubio');
@@ -58,41 +62,56 @@ test.describe('M26 (UI) · Mapeo de Xubio', () => {
     await expect(lista).toBeVisible();
   });
 
-  test('M26.U2 · la vista previa de emisión arma el comprobante y muestra el payload', async ({ adminPage }) => {
-    // Esta pantalla existe para que una persona MIRE el payload antes de que salga un número
-    // fiscal, así que lo que se verifica es que el payload esté a la vista, no que la página
-    // cargue.
+  test('M26.U2 · facturar muestra la factura que se va a emitir, agrupada y con su JSON', async ({ adminPage }) => {
+    // Facturar y emitir son UNA operación, así que el detalle de lo que se le manda a Xubio
+    // tiene que estar en la pantalla donde se aprieta el botón. Antes vivía en una pantalla
+    // aparte y era justo el trabajo separado que se vino a unificar.
+    //
+    // ⚠️ Este test NUNCA confirma: el admin tiene el comodín y emitiría facturas REALES. Solo
+    // abre la vista previa, que no escribe nada.
     const page = adminPage;
-    await page.goto('http://localhost:8100/xubio/emision');
+    await page.goto('http://localhost:8100/abonos');
     await page.waitForLoadState('networkidle');
 
-    await expect(page.getByRole('button', { name: /Seleccionar todos/i })).toBeVisible();
-    await page.getByRole('button', { name: /Seleccionar todos/i }).click();
+    // ⚠️ Se usa «Seleccionar todos» y no la primera fila: el listado trae activos e inactivos
+    // mezclados, la casilla de un inactivo no hace nada (un abono pausado no se factura) y el
+    // test terminaba abriendo el modal sin ninguna selección. Este control selecciona solo los
+    // activos, que además es el caso real: facturar el mes entero.
+    await expect(page.locator('tbody input[type="checkbox"]').first()).toBeVisible({ timeout: 15_000 });
+    await page.getByLabel('Seleccionar todos').check();
 
-    const verQueSeMandaria = page.getByRole('button', { name: /Ver qué se mandaría/i });
-    await expect(verQueSeMandaria).toBeEnabled();
-    await verQueSeMandaria.click();
+    await page.getByRole('button', { name: /^Facturar$/ }).click();
+    const modal = page.getByRole('dialog', { name: /Facturar abonos/i });
+    await expect(modal).toBeVisible();
 
-    // O arma los comprobantes, o el portón dice por qué no. Las dos son respuestas correctas
-    // y dependen de qué haya mapeado, así que el test acepta las dos y exige que se VEA una.
-    const porton = page.getByText('No se puede facturar').first();
-    const resumen = page.getByRole('button', { name: /Ver el JSON exacto/i });
-    await expect(porton.or(resumen).first()).toBeVisible({ timeout: 30_000 });
+    // Un período futuro, para que el abono elegido no esté ya facturado: si lo estuviera, el
+    // modal mostraría «no hay nada para facturar» y el test no probaría lo que vino a probar.
+    // ⚠️ El mes se cambia DESPUÉS del año: cada cambio relanza la vista previa, y hacerlo al
+    // revés deja una corriendo contra el período viejo.
+    await modal.locator('#fact-anio').fill('2031');
+    await modal.locator('#fact-mes').selectOption({ label: 'Noviembre' });
+
+    // O arma la factura, o el portón explica por qué no. Las dos son respuestas correctas y
+    // dependen de qué esté mapeado, que es estado del ambiente.
+    const porton = modal.getByText('No se puede facturar todavía');
+    const verJson = modal.getByRole('button', { name: /Ver el JSON exacto/i }).first();
+    const sinXubio = modal.getByText(/Se factura sin emitir en Xubio/i);
+    const nadaQueFacturar = modal.getByText(/No hay nada para facturar/i);
+    await expect(porton.or(verJson).or(sinXubio).or(nadaQueFacturar).first()).toBeVisible({ timeout: 90_000 });
+    test.skip(await nadaQueFacturar.isVisible(), 'El abono elegido ya está facturado este mes');
 
     if (await porton.isVisible()) {
-      // El cartel tiene que decir qué falta, no solo que no se puede.
-      // El cartel tiene que decir qué hacer, y eso depende de QUÉ falta: mapear algo, crear
-      // un producto en Xubio, o revisar el punto de venta (que está mapeado y aun así no
-      // sirve, porque numera a mano).
-      await expect(page.getByText(/falta mapear|Creá ese producto|Revisá el punto de venta/i)).toBeVisible();
+      // Tiene que decir qué falta Y que facturar quedaría a medias: «no se puede» a secas no
+      // alcanza para saber si hay que esperar o ir a arreglar algo.
+      await expect(modal.getByText(/quedaría registrado acá y sin factura en Xubio/i)).toBeVisible();
+      // Y el botón de facturar tiene que estar apagado: ésa es la decisión del negocio.
+      await expect(modal.getByRole('button', { name: /^Facturar/ })).toBeDisabled();
       return;
     }
+    test.skip(await sinXubio.isVisible(), 'Xubio no está configurado en este ambiente');
 
-    // Con comprobantes armados, el JSON exacto tiene que poder abrirse.
-    const verJson = resumen.first();
-    await expect(verJson).toBeVisible();
     await verJson.click();
-    const json = page.locator('pre').first();
+    const json = modal.locator('pre').first();
     await expect(json).toBeVisible();
 
     // Los campos que más fácil se mandan mal, y que son justo los que nadie mira.
@@ -100,52 +119,10 @@ test.describe('M26 (UI) · Mapeo de Xubio', () => {
     for (const campo of ['externalId', 'puntoVenta', 'condicionDePago', 'centroDeCosto', 'transaccionProductoItems']) {
       expect(texto).toContain(campo);
     }
-
-    // ⚠️ Y los que NO tienen que estar: la `provincia` la pone Xubio desde el cliente y el
-    // `vendedor` ni siquiera existe en un comprobante real — mandarlo en null fue, en su
-    // momento, lo que rompió la primera emisión. (El `numeroDocumento` no entra acá: va o no
-    // según el punto de venta, y eso lo cubre M26.33, que mira los dos casos por separado.)
+    // Y los que NO: la provincia la pone Xubio desde el cliente, y el vendedor ni siquiera
+    // existe en un comprobante real — mandarlo en null fue lo que rompió la primera emisión.
     for (const campo of ['provincia', 'vendedor']) {
       expect(texto, `el payload manda ${campo}, que lo resuelve Xubio`).not.toContain(`"${campo}"`);
     }
-  });
-
-  test('M26.U3 · no se puede emitir lo que no se miró: cambiar la selección invalida la vista previa', async ({ adminPage }) => {
-    // ⚠️ Este test NUNCA aprieta «Emitir»: el admin tiene el comodín `*` y emitiría facturas
-    // REALES a clientes reales cada vez que corre la suite. Lo que se verifica es justo lo
-    // contrario — que el botón NO esté disponible cuando la vista previa dejó de corresponder
-    // a lo seleccionado. Sin esto, alguien podía previsualizar un abono, tildar otros cinco y
-    // emitir seis comprobantes que nunca vio. No lo agarra `vue-tsc` ni un test de API.
-    const page = adminPage;
-    await page.goto('http://localhost:8100/xubio/emision');
-    await page.waitForLoadState('networkidle');
-
-    const filas = page.locator('tbody input[type="checkbox"]');
-    await expect(filas.first()).toBeVisible();
-    test.skip(await filas.count() < 2, 'Hacen falta al menos 2 abonos activos');
-
-    await filas.first().check();
-    await page.getByRole('button', { name: /Ver qué se mandaría/i }).click();
-
-    const porton = page.getByText('No se puede facturar').first();
-    const emitir = page.getByRole('button', { name: /^Emitir en Xubio$/ });
-    const aviso = page.getByText(/La selección cambió/i);
-    await expect(porton.or(emitir).or(aviso).first()).toBeVisible({ timeout: 30_000 });
-    test.skip(await porton.isVisible(), 'El portón está cerrado en este ambiente: no hay vista previa que invalidar');
-
-    // Con la vista previa recién armada, el botón de emitir está y el aviso no.
-    await expect(emitir).toBeVisible();
-    await expect(aviso).toHaveCount(0);
-
-    // Se tilda OTRO abono: la vista previa que está en pantalla ya no es la de la selección.
-    await filas.nth(1).check();
-    await expect(aviso).toBeVisible();
-    await expect(emitir).toHaveCount(0);
-
-    // Y volver a la selección original lo restituye: se compara el CONJUNTO, no la cantidad
-    // (destildar uno y tildar otro deja el mismo número y un lote distinto).
-    await filas.nth(1).uncheck();
-    await expect(emitir).toBeVisible();
-    await expect(aviso).toHaveCount(0);
   });
 });

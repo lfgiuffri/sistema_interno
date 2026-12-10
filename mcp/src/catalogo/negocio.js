@@ -138,14 +138,6 @@ export default [
         requeridos: ['id']
     },
     {
-        nombre: 'abonos_cambios_erp',
-        capability: 'abonos:read',
-        escribe: false,
-        descripcion: 'Parte de qué hay que registrar en el ERP externo: `nuevos` (activos nunca facturados), `modificados` y `bajas`. Compara contra el snapshot congelado de la última facturación de CADA abono, así que da la diferencia NETA. El criterio es el monto EN PESOS: un abono en USD aparece aunque su precio en dólares no se haya tocado, si se movió la cotización — mirá el campo `cambios` de cada fila para saber por qué está ahí antes de reportarla.',
-        metodo: 'GET',
-        path: '/abonos/cambios'
-    },
-    {
         nombre: 'abonos_crear',
         capability: 'abonos:create',
         escribe: true,
@@ -523,26 +515,6 @@ export default [
                 '\nLas facturaciones históricas NO se borran.'
             ].filter(Boolean).join('\n');
         }
-    },
-    {
-        nombre: 'abonos_marcar_cargado_erp',
-        capability: 'abonos:update',
-        escribe: true,
-        descripcion: 'Tacha una fila del parte de cambios como YA cargada en el ERP, para no perder el hilo yendo fila por fila. ⚠️ La marca guarda los VALORES del momento —los recalcula el SERVIDOR, no se los manda el cliente—, así que CADUCA SOLA si el abono vuelve a cambiar (la cotización incluida) y la fila reaparece pendiente. Es de la EMPRESA, no de quien marcó: si uno carga media lista y sigue otro, el segundo ve lo hecho.',
-        metodo: 'POST',
-        path: '/abonos/cambios/{id}/marcar',
-        entrada: { id: id('Id del abono.') },
-        requeridos: ['id']
-    },
-    {
-        nombre: 'abonos_desmarcar_cargado_erp',
-        capability: 'abonos:update',
-        escribe: true,
-        descripcion: 'Saca la marca de «cargado en el ERP» (se marcó por error, o hay que volver a cargarlo).',
-        metodo: 'DELETE',
-        path: '/abonos/cambios/{id}/marcar',
-        entrada: { id: id('Id del abono.') },
-        requeridos: ['id']
     },
     {
         nombre: 'facturaciones_anular',

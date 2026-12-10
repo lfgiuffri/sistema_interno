@@ -22,7 +22,7 @@ import { requireCapability } from '../../../kernel/index.js';
 import * as controller from '../controllers/xubio.controller.js';
 import {
     validateCatalogo, validateConfig, validateCredenciales, validateMapeo, validateValidarEmision,
-    validatePreviewEmision, validateEmitir, validateEmisiones, validateEmisionId, validateResolverEmision
+    validateEmisiones, validateEmisionId, validateResolverEmision
 } from '../validators/xubio.validator.js';
 
 const router = Router();
@@ -55,12 +55,15 @@ router.put('/config', requireCapability('xubio:config'), validateConfig, control
 // service, no a este endpoint: una validación que el camino de escritura puede saltearse no
 // es un portón.
 router.post('/validar-emision', requireCapability('xubio:read'), validateValidarEmision, controller.validarEmisionCtrl);
-// FASE 2: arma el comprobante y lo devuelve SIN emitirlo. No escribe en Xubio ni acá.
-router.post('/preview-emision', requireCapability('xubio:read'), validatePreviewEmision, controller.previewEmision);
-
-// ─── Emisión (fase 3) ───────────────────────────────────────────────────────
-// ⚠️ ESTO ESCRIBE EN LA EMPRESA REAL DE XUBIO Y NO SE PUEDE DESHACER.
-router.post('/emitir', requireCapability('xubio:emitir'), validateEmitir, controller.emitirCtrl);
+// ─── Emisión ────────────────────────────────────────────────────────────────
+// ⚠️ **Acá NO hay un endpoint para emitir, y es a propósito.** Emitir se dispara desde
+// `POST /abonos/facturar`: facturar y emitir son UNA operación. Un segundo camino a la
+// escritura sería exactamente la separación que se vino a sacar —dos lugares desde donde
+// mandar una factura, cada uno con sus propias reglas— y el día que una se olvide de registrar
+// la facturación interna, nadie se entera hasta que el parte del mes no cierre.
+//
+// Lo que sí vive acá es el historial, que es de lectura, y la salida de emergencia para una
+// emisión que quedó en duda.
 // El historial se lee con `xubio:read`: mirar qué se emitió es parte de preparar el mes
 // siguiente, y esconderlo detrás de la capability de emitir dejaría ciego justo a quien
 // revisa. Resolver una emisión trabada, en cambio, decide el desenlace de un acto fiscal:

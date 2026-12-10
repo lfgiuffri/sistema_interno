@@ -52,7 +52,7 @@ export default [
         emiteTokenPara: 'abonos_facturar_aplicar',
         camposClave: ['ids', 'anio', 'mes'],
         generaOperationId: true,
-        descripcion: 'PASO 1 de la facturación mensual. Calcula qué se facturaría del período sin tocar nada y devuelve un token de confirmación para el paso 2. Marca los abonos YA facturados en ese período, que se omiten. Es obligatorio: abonos_facturar_aplicar no corre sin este token.',
+        descripcion: 'PASO 1 de la facturación mensual. Calcula qué se facturaría del período sin tocar nada y devuelve un token de confirmación para el paso 2. Marca los abonos YA facturados en ese período, que se omiten. Es obligatorio: abonos_facturar_aplicar no corre sin este token. ⚠️ Devuelve además `xubio`: los comprobantes AGRUPADOS (uno por cliente + forma de facturación) que se van a emitir en el ERP, porque facturar y emitir son UNA sola operación. Si `xubio.puedeEmitir` es false, facturar va a fallar entero: mirá `xubio.motivo` y `xubio.bloqueantes` antes de seguir.',
         metodo: 'POST',
         path: '/abonos/facturar/preview',
         entrada: {
@@ -80,10 +80,11 @@ export default [
         peligrosa: true,
         requiereToken: 'abonos_facturar_aplicar',
         camposClave: ['ids', 'anio', 'mes'],
-        advertencia: 'Facturar CONGELA los montos del período: cada abono queda con el precio y la '
-            + 'cotización de hoy, y esa foto es la que después se compara para el ERP. Deshacerlo es '
-            + 'anular una por una, con motivo, y queda en la auditoría.',
-        descripcion: 'PASO 2: ejecuta la facturación que se vio en abonos_facturar_preview. Requiere el tokenConfirmacion de ese paso y una confirmación de la persona. Es idempotente: el operationId lo genera el preview, así que repetir no duplica.',
+        advertencia: 'Facturar EMITE LAS FACTURAS EN XUBIO, el ERP real, y además congela los montos del '
+            + 'período. Un comprobante emitido NO se edita ni se borra: se corrige con una nota de crédito, '
+            + 'y para entonces el número fiscal ya salió. Deshacer la facturación interna es anular una por '
+            + 'una, con motivo, y eso NO deshace nada en Xubio.',
+        descripcion: 'PASO 2: ejecuta la facturación que se vio en abonos_facturar_preview. ⚠️ Esto EMITE en Xubio: facturar y emitir son una sola operación desde que se sacó la carga manual en el ERP. Si Xubio rechaza un comprobante, esos abonos quedan SIN facturar (no se registran a medias). Requiere el tokenConfirmacion del paso 1 y una confirmación de la persona. Es idempotente: el operationId lo genera el preview, así que repetir no duplica, y el externalId de cada comprobante impide emitir dos veces lo mismo.',
         metodo: 'POST',
         path: '/abonos/facturar',
         entrada: {

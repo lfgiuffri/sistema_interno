@@ -24,11 +24,23 @@ export const  validateCreateUpdate = [
   },
 ];
 
+/**
+ * Listado de usuarios.
+ *
+ * ⚠️ **`search` tiene que estar declarado acá o la búsqueda no existe.** El controller lo lee
+ * de `matchedData(req)`, que devuelve SOLO los campos validados: sin esta línea el parámetro
+ * llegaba al servidor, se descartaba en silencio y el listado contestaba 200 con todos los
+ * usuarios. O sea que el buscador de la pantalla de Usuarios no filtró nunca, y no había forma
+ * de notarlo mirando el controller —donde el filtro está bien escrito— ni leyendo la respuesta,
+ * que es un 200 con datos plausibles. Es la misma clase de bug que el `precio` del abono y que
+ * los ids en null del mapeo de Xubio: el validator ES la lista blanca real.
+ *
+ * Se fueron `name`, `username`, `roles` y `roleLabels`: estaban declarados pero el controller
+ * no los mira, así que prometían un filtro que no existe. El MCP los ofrecía como entrada y un
+ * modelo que los usara se habría quedado con el listado entero creyendo que filtró.
+ */
 export const  validateQuery = [
-  check("name").optional({ nullable: true }).isString(),
-  check("username").optional({ nullable: true }).isString(),
-  check("roles").optional({ nullable: true }).isString(),
-  check("roleLabels").optional({ nullable: true }).isString(),
+  check("search").optional({ nullable: true }).isString().trim().isLength({ max: 120 }),
   check("limit").optional({ nullable: true }).isNumeric(),
   check("page").optional({ nullable: true }).isNumeric(),
   check("order").optional({ nullable: true }).isString(),

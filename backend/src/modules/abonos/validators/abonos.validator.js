@@ -103,9 +103,26 @@ export const validateFacturarPreview = [
     validator
 ];
 
+/**
+ * Facturar. Desde la unificación con Xubio esto también EMITE, así que lleva un escape
+ * explícito.
+ *
+ * ⚠️ **`emitirEnXubio: false` no es una opción de uso corriente y la pantalla NUNCA lo manda.**
+ * Existe por dos motivos concretos:
+ *  - la suite e2e factura abonos de prueba, y sin esto cada corrida intentaría crear facturas
+ *    REALES en el ERP (hoy las frena el portón porque los clientes de prueba no están mapeados,
+ *    pero depender de eso es suerte, no diseño);
+ *  - una instalación que no use el ERP tiene que poder facturar igual.
+ *
+ * Lo que NO es: la forma de «facturar igual aunque Xubio falle». Esa decisión ya se tomó al
+ * revés —si no se puede emitir, no se factura— y por eso el modal no ofrece el control. Una
+ * facturación sin comprobante se ve en el listado de Facturaciones con un guion en la columna
+ * Xubio, así que tampoco queda escondida.
+ */
 export const validateFacturarAplicar = [
     ...validateFacturarPreview.slice(0, -1),
     operationIdRule,
+    body('emitirEnXubio').optional().isBoolean().toBoolean(),
     validator
 ];
 

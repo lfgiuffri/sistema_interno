@@ -1,8 +1,9 @@
 /**
  * Controller del módulo `xubio` (thin): input validado → service → responseManager.
  *
- * ⚠️ Todo acá es de lectura MENOS `emitirCtrl`, que crea comprobantes en la empresa real de
- * Xubio y es irreversible. Esa ruta pide `xubio:emitir`, una capability aparte.
+ * ⚠️ **Acá no se emite.** La emisión se dispara desde `POST /abonos/facturar`, porque facturar
+ * y emitir son UNA sola operación; lo único que escribe en Xubio desde este controller es
+ * resolver a mano una emisión que quedó en duda, que pide `xubio:emitir`.
  */
 
 import { matchedData } from 'express-validator';
@@ -12,7 +13,6 @@ import { conciliarClientes, conciliarServicios, olvidarCatalogos, traerCatalogo 
 import * as diag from '../services/diagnostico.service.js';
 import { aplicarMapeo, estadoMapeo, guardarConfig, obtenerConfig } from '../services/mapeo.service.js';
 import { validarEmision, exigirMapeoCompleto } from '../services/validacion.service.js';
-import { armarComprobantes } from '../services/armado.service.js';
 import * as emision from '../services/emision.service.js';
 
 /**
@@ -222,60 +222,6 @@ export const validarEmisionCtrl = async (req, res) => {
     try {
         const { abonoIds, profundo } = matchedData(req);
         const data = await validarEmision(req.models, abonoIds ?? null, { profundo: !!profundo });
-        return await responseManager(200, data, req, res, false);
-    } catch (e) { return bizCatch(e, req, res); }
-};
-
-/**
- * POST /xubio/preview-emision — FASE 2: qué se le mandaría a Xubio, sin mandarlo.
- *
- * Pasa PRIMERO por `exigirMapeoCompleto`, que lanza 409. No es redundante con la pantalla de
- * mapeo: una vista previa de un comprobante que no se puede emitir invita a revisar números
- * que nunca van a salir, y peor, a creer que están bien.
- *
- * Devuelve el payload COMPLETO campo por campo, no un resumen: el objetivo es que una persona
- * pueda compararlo contra una factura real antes de que salga un número. Xubio no tiene
- * ambiente de pruebas y un comprobante mal emitido se arregla con nota de crédito.
- * @param {import('express').Request} req - Request.
- * @param {import('express').Response} res - Response.
- * @returns {Promise<void>}
- */
-export const previewEmision = async (req, res) => {
-    try {
-        const { abonoIds, anio, mes, fecha } = matchedData(req);
-        await exigirMapeoCompleto(req.models, abonoIds);
-        const data = await armarComprobantes(req.models, { abonoIds, anio, mes, fecha: fecha ?? null });
-        return await responseManager(200, data, req, res, false);
-    } catch (e) { return bizCatch(e, req, res); }
-};
-
-/**
- * POST /xubio/emitir — FASE 3: EMITE EN XUBIO DE VERDAD.
- *
- * ⚠️ Irreversible. Un comprobante emitido no se edita ni se borra: se corrige con una nota de
- * crédito, y para entonces el número fiscal ya salió. Por eso esta ruta pide una capability
- * PROPIA (`xubio:emitir`) y por eso la vista previa existe.
- *
- * El `operationId` es una etiqueta de la corrida, no la protección contra duplicados: ésa es
- * el índice UNIQUE sobre `externalId`, que corta ANTES de llegar a Xubio. Ver
- * `emision.service.js`.
- * @param {import('express').Request} req - Request.
- * @param {import('express').Response} res - Response.
- * @returns {Promise<void>}
- */
-export const emitirCtrl = async (req, res) => {
-    try {
-        const { abonoIds, anio, mes, fecha, operationId } = matchedData(req);
-        const data = await emision.emitir(req.models, {
-            abonoIds, anio, mes, fecha: fecha ?? null,
-            userId: req.user?.id ?? null,
-            operationId: operationId ?? null
-        });
-        if (req.io) {
-            req.io.to('app').emit('xubio:emision', {
-                periodo: data.periodo, resumen: data.resumen, userId: req.user?.id ?? null
-            });
-        }
         return await responseManager(200, data, req, res, false);
     } catch (e) { return bizCatch(e, req, res); }
 };

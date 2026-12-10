@@ -5,7 +5,7 @@
  */
 
 import { matchedData } from 'express-validator';
-import { responseManager, Paginate } from '../../../kernel/index.js';
+import { responseManager, Paginate, getRoleCapabilities, roleHasCapability } from '../../../kernel/index.js';
 import * as svc from '../services/abono.service.js';
 
 /**
@@ -43,47 +43,6 @@ export const resumen = async (req, res) => {
     try {
         const data = await svc.resumenAbonos(req.models, req.query);
         return await responseManager(200, data, req, res, false);
-    } catch (e) { return bizCatch(e, req, res); }
-};
-
-/**
- * GET /abonos/cambios — diferencias entre lo facturado y lo actual (para cargar en el ERP).
- * @param {import('express').Request} req - Request.
- * @param {import('express').Response} res - Response.
- * @returns {Promise<void>}
- */
-export const cambios = async (req, res) => {
-    try {
-        const data = await svc.cambiosDesdeFacturacion(req.models);
-        return await responseManager(200, data, req, res, false);
-    } catch (e) { return bizCatch(e, req, res); }
-};
-
-/**
- * POST /abonos/cambios/:id/marcar — tacha una fila del parte como cargada en el ERP.
- * @param {import('express').Request} req - Request.
- * @param {import('express').Response} res - Response.
- * @returns {Promise<void>}
- */
-export const marcarErp = async (req, res) => {
-    try {
-        const { id } = matchedData(req);
-        const data = await svc.marcarCambioErp(req.models, id, req.user?.id ?? null);
-        return await responseManager(200, data, req, res, false);
-    } catch (e) { return bizCatch(e, req, res); }
-};
-
-/**
- * DELETE /abonos/cambios/:id/marcar — saca la marca (se marcó por error).
- * @param {import('express').Request} req - Request.
- * @param {import('express').Response} res - Response.
- * @returns {Promise<void>}
- */
-export const desmarcarErp = async (req, res) => {
-    try {
-        const { id } = matchedData(req);
-        await svc.desmarcarCambioErp(req.models, id);
-        return await responseManager(200, { abonoId: id }, req, res, false);
     } catch (e) { return bizCatch(e, req, res); }
 };
 
@@ -232,8 +191,22 @@ export const facturarPreview = async (req, res) => {
  */
 export const facturarAplicar = async (req, res) => {
     try {
-        const { ids, anio, mes, operationId } = matchedData(req);
-        const data = await svc.aplicarFacturacion(req.models, req.user.id, ids, anio, mes, operationId);
+        const { ids, anio, mes, operationId, emitirEnXubio } = matchedData(req);
+
+        // ⚠️ Emitir en Xubio crea comprobantes fiscales irreversibles, así que sigue pidiendo
+        // su propia capability aunque el disparador ahora sea «Facturar». Quien puede facturar
+        // pero no emitir factura igual, y la respuesta dice por qué no se emitió: confundir
+        // «no tenés permiso» con «Xubio está caído» manda a revisar donde no es.
+        const caps = await getRoleCapabilities(req.models, req.tenant?.id || 'default', req.user.roleId);
+        // El motivo se arma ACÁ porque son dos causas distintas y mandar a revisar la
+        // integración cuando el problema es el rol —o al revés— hace perder una tarde.
+        const noEmitir = emitirEnXubio === false
+            ? 'La llamada pidió explícitamente no emitir en Xubio.'
+            : (!roleHasCapability(caps, 'xubio:emitir')
+                ? 'Te falta la capability `xubio:emitir`, así que se facturó sin emitir en Xubio.'
+                : null);
+
+        const data = await svc.facturarPeriodo(req.models, req.user.id, ids, anio, mes, operationId, noEmitir);
         if (req.io) req.io.to('app').emit('facturacion:created', { anio, mes, facturados: data.facturados });
         return await responseManager(200, data, req, res, false);
     } catch (e) { return bizCatch(e, req, res); }

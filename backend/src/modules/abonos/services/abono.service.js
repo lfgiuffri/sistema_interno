@@ -322,248 +322,6 @@ export const deleteAbono = async (models, id) => {
 };
 
 /**
- * Diferencias entre lo FACTURADO y lo que hay hoy — el parte para cargar en el ERP.
- *
- * El problema: durante el mes se crean abonos, se cambian precios y se dan de baja, y antes
- * de facturar en el ERP hay que saber qué se movió. No hace falta una bitácora nueva: cada
- * `Facturacion` ya es un SNAPSHOT CONGELADO del abono (cliente, servicio, moneda, precio,
- * cotización y monto en pesos) — o sea, exactamente «lo que el ERP sabe». Comparar el estado
- * actual contra ese snapshot da la respuesta, funciona desde el primer día (las facturaciones
- * ya existen) y, a diferencia de un log de cambios, muestra la diferencia NETA: un precio que
- * subió y volvió a bajar no genera dos renglones que el ERP no necesita.
- *
- * Tres cubetas, cada una con su regla:
- *  - `nuevos`: abono ACTIVO sin ninguna facturación vigente → el ERP no lo conoce.
- *  - `modificados`: hay facturación vigente y algo difiere.
- *  - `bajas`: hay facturación vigente pero hoy está inactivo o eliminado → dejar de facturarlo.
- *
- * Un abono creado y dado de baja sin llegar a facturarse no aparece en ninguna: el ERP nunca
- * supo de él, así que no hay nada que registrar.
- *
- * La base de comparación es, POR ABONO, su última facturación vigente — no un período global:
- * no todos los abonos se facturan todos los meses, y comparar uno de marzo contra el período
- * de septiembre lo mostraría como nuevo.
- * @param {object} models - Modelos de la app.
- * @returns {Promise<object>} `{ cotizacion, periodo, totales, nuevos, modificados, bajas }`.
- */
-export const cambiosDesdeFacturacion = async (models) => {
-    const { Abono, Facturacion, AbonoErpMarca } = models;
-    const config = await getConfigAbonos(models);
-
-    // Marcas de «ya lo cargué en el ERP». Valen solo mientras el abono siga igual a como
-    // estaba al marcarlo: ver `marcaVigente`.
-    const marcas = new Map();
-    if (AbonoErpMarca) {
-        const filas = await AbonoErpMarca.findAll({ raw: true });
-        for (const m of filas) marcas.set(m.abonoId, m);
-    }
-
-    // Se leen TODAS las facturaciones vigentes (no las anuladas: una anulada es un cobro que
-    // se deshizo, así que no representa nada que el ERP tenga cargado) y se reduce a la última
-    // por abono. Se traen solo las columnas del snapshot: son unas pocas miles de filas y
-    // resolverlo acá evita una función de ventana que no todos los motores soportan igual.
-    const facturadas = await Facturacion.findAll({
-        where: { anuladaAt: null },
-        attributes: ['abonoId', 'anio', 'mes', 'moneda', 'precio', 'cotizacion', 'montoPesos', 'clienteId', 'servicioId', 'fecha'],
-        order: [['anio', 'ASC'], ['mes', 'ASC'], ['id', 'ASC']],
-        raw: true,
-    });
-    /** Última facturación vigente de cada abono (el orden ASC hace que gane la última). */
-    const ultima = new Map();
-    for (const f of facturadas) ultima.set(f.abonoId, f);
-
-    // `paranoid: false` a propósito: un abono ELIMINADO que estaba facturado es justamente una
-    // baja para el ERP, y con el filtro por defecto no vendría.
-    const abonos = await Abono.findAll({
-        include: abonoIncludes(models),
-        paranoid: false,
-        order: [[models.Cliente, 'nombre', 'ASC']],
-    });
-
-    const nuevos = [];
-    const modificados = [];
-    const bajas = [];
-
-    for (const fila of abonos) {
-        const abono = fila.toJSON();
-        const base = ultima.get(abono.id) ?? null;
-        const vigente = abono.activo && !abono.deletedAt;
-
-        if (!base) {
-            // Nunca facturado: solo interesa si HOY se factura. Si nació y murió en el mes, el
-            // ERP no se enteró nunca y no hay nada que hacer con él.
-            if (vigente) nuevos.push(conMarca(filaCambio(abono, null, config), marcas.get(abono.id), false));
-            continue;
-        }
-        if (!vigente) {
-            bajas.push(conMarca({
-                ...filaCambio(abono, base, config),
-                motivoBaja: abono.deletedAt ? 'eliminado' : 'inactivo',
-            }, marcas.get(abono.id), true));
-            continue;
-        }
-        const fila2 = filaCambio(abono, base, config);
-        if (fila2.cambios.length) modificados.push(conMarca(fila2, marcas.get(abono.id), false));
-    }
-
-    // El período de referencia es el más nuevo que se facturó: sirve de encabezado («cambios
-    // desde la facturación de 09/2026»). Las bases por abono pueden ser anteriores.
-    const periodo = facturadas.length
-        ? { anio: facturadas[facturadas.length - 1].anio, mes: facturadas[facturadas.length - 1].mes }
-        : null;
-
-    return {
-        cotizacion: config.cotizacion,
-        periodo,
-        totales: { nuevos: nuevos.length, modificados: modificados.length, bajas: bajas.length },
-        nuevos, modificados, bajas,
-    };
-};
-
-/**
- * Marca un abono como «ya cargado en el ERP», guardando los valores del momento.
- *
- * Los valores NO vienen del cliente HTTP: se recalculan acá. Si los mandara el navegador, una
- * pantalla vieja marcaría un precio que ya no existe y el cambio real quedaría tachado sin
- * haberse cargado nunca — justo el error que esta función tiene que hacer imposible.
- * @param {object} models - Modelos de la app.
- * @param {number} abonoId - Abono a marcar.
- * @param {number|null} userId - Quién marcó (autoría).
- * @returns {Promise<object>} La marca guardada.
- * @throws {Error} 404 si el abono no existe.
- */
-export const marcarCambioErp = async (models, abonoId, userId) => {
-    const { Abono, AbonoErpMarca } = models;
-    const config = await getConfigAbonos(models);
-
-    // `paranoid: false`: una BAJA se marca igual, y un abono eliminado es justamente eso.
-    const abono = await Abono.findByPk(Number(abonoId), { include: abonoIncludes(models), paranoid: false });
-    if (!abono) throw bizError(404, 'Abono no encontrado');
-
-    const json = abono.toJSON();
-    const fila = filaCambio(json, null, config);
-    const datos = {
-        abonoId: json.id,
-        moneda: fila.moneda,
-        precio: fila.precio,
-        montoPesos: fila.montoPesos,
-        clienteId: json.clienteId,
-        servicioId: json.servicioId,
-        baja: !json.activo || !!json.deletedAt,
-        userId: userId ?? null,
-    };
-
-    // Una marca por abono: la anterior ya no significa nada, se pisa.
-    const existente = await AbonoErpMarca.findOne({ where: { abonoId: json.id } });
-    if (existente) {
-        await existente.update(datos);
-        return existente.toJSON();
-    }
-    const creada = await AbonoErpMarca.create(datos);
-    return creada.toJSON();
-};
-
-/**
- * Saca la marca de un abono (se marcó por error, o hay que volver a cargarlo).
- * @param {object} models - Modelos de la app.
- * @param {number} abonoId - Abono.
- * @returns {Promise<boolean>} true si había una marca y se borró.
- */
-export const desmarcarCambioErp = async (models, abonoId) => {
-    const { AbonoErpMarca } = models;
-    const borradas = await AbonoErpMarca.destroy({ where: { abonoId: Number(abonoId) } });
-    return borradas > 0;
-};
-
-/**
- * ¿La marca sigue representando lo que hay hoy?
- *
- * Es el corazón de que marcar sirva: una marca por id dejaría el abono tachado para siempre,
- * y el día que le vuelvan a cambiar el precio ese cambio no llegaría nunca al ERP. Acá la
- * marca se compara contra los MISMOS campos que compara el parte, así que si algo se movió
- * —incluida la cotización, que mueve el monto en pesos— la marca caduca sola y la fila vuelve
- * a aparecer pendiente.
- * @param {object|null} marca - Fila de `abono_erp_marcas`, si hay.
- * @param {object} fila - Fila del parte ya calculada.
- * @param {boolean} esBaja - Si la fila es una baja.
- * @returns {boolean} true si lo marcado coincide con lo actual.
- */
-const marcaVigente = (marca, fila, esBaja) => {
-    if (!marca) return false;
-    return Number(marca.precio) === fila.precio
-        && marca.moneda === fila.moneda
-        && Number(marca.montoPesos) === fila.montoPesos
-        && marca.clienteId === fila.clienteId
-        && marca.servicioId === fila.servicioId
-        && Boolean(marca.baja) === esBaja;
-};
-
-/**
- * Suma a la fila si está marcada como cargada en el ERP (y desde cuándo).
- * @param {object} fila - Fila del parte.
- * @param {object|null} marca - Marca guardada, si hay.
- * @param {boolean} esBaja - Si la fila es una baja.
- * @returns {object} La fila con `marcado` y `marcadoAt`.
- */
-const conMarca = (fila, marca, esBaja) => {
-    const ok = marcaVigente(marca, fila, esBaja);
-    return { ...fila, marcado: ok, marcadoAt: ok ? marca.updatedAt : null };
-};
-
-/**
- * Arma la fila de comparación de un abono contra su snapshot facturado.
- *
- * El monto EN PESOS es el criterio: es lo que termina en la factura del ERP. Eso implica que
- * un abono en USD cuyo precio no cambió igual aparece si se movió la cotización — es correcto
- * y es lo que se pidió, pero sería ilegible sin decir POR QUÉ cambió. De ahí `cambios`, que
- * separa «subió el precio» de «solo se movió el dólar»: con 80 abonos en USD, esa distinción
- * es la diferencia entre un listado útil y una pared de números.
- * @param {object} abono - Abono actual (ya en JSON, con cliente y servicio).
- * @param {object|null} base - Snapshot de su última facturación vigente, o null si nunca se facturó.
- * @param {{cotizacion: number, redondeo: number}} config - Cotización y redondeo vigentes.
- * @returns {object} Fila con los valores de antes y de ahora, y qué cambió.
- */
-const filaCambio = (abono, base, config) => {
-    const montoPesos = precioEnPesos(abono, config.cotizacion, config.redondeo);
-    const cambios = [];
-
-    if (base) {
-        if (Number(base.precio) !== Number(abono.precio)) cambios.push('precio');
-        if (base.moneda !== abono.moneda) cambios.push('moneda');
-        if (base.clienteId !== abono.clienteId) cambios.push('cliente');
-        if (base.servicioId !== abono.servicioId) cambios.push('servicio');
-        // La cotización solo se anota si movió el monto y el precio quedó igual: si cambiaron
-        // los dos, decir «cambió el precio» ya explica la fila.
-        const montoDistinto = Number(base.montoPesos) !== montoPesos;
-        if (montoDistinto && !cambios.includes('precio') && !cambios.includes('moneda')) cambios.push('cotizacion');
-        if (montoDistinto) cambios.push('montoPesos');
-    }
-
-    return {
-        abonoId: abono.id,
-        cliente: abono.cliente?.nombre ?? null,
-        servicio: abono.servicio?.nombre ?? null,
-        // Los ids viajan además del nombre: son los que compara la marca del ERP.
-        clienteId: abono.clienteId,
-        servicioId: abono.servicioId,
-        descripcion: abono.descripcion,
-        formaFacturacion: abono.formaFacturacion?.nombre ?? null,
-        moneda: abono.moneda,
-        precio: Number(abono.precio),
-        montoPesos,
-        anterior: base
-            ? {
-                anio: base.anio, mes: base.mes, fecha: base.fecha,
-                moneda: base.moneda, precio: Number(base.precio),
-                cotizacion: base.cotizacion === null ? null : Number(base.cotizacion),
-                montoPesos: Number(base.montoPesos),
-            }
-            : null,
-        cambios,
-    };
-};
-
-/**
  * Historial de actualizaciones de un abono (con el usuario que las aplicó).
  * @param {object} models - Modelos de la app.
  * @param {number} abonoId - Id del abono.
@@ -733,6 +491,71 @@ const checkPeriodo = (anio, mes) => {
 };
 
 /**
+ * Carga los servicios de Xubio, si la integración está instalada.
+ *
+ * ⚠️ **Import DIFERIDO y con guard, igual que `formas-facturacion` hace con `precioEnPesos`.**
+ * Estático sería un ciclo: el módulo `xubio` ya importa de acá (`precioEnPesos` para convertir
+ * y `aplicarFacturacion` para registrar lo emitido). Y el guard no es defensivo porque sí: el
+ * módulo `xubio` es pluggable, así que facturar tiene que seguir funcionando en una instalación
+ * que no lo tenga montado.
+ * @param {object} models - Modelos de la app.
+ * @returns {Promise<object|null>} Los servicios, o null si Xubio no está disponible.
+ */
+const xubioSiEstá = async (models) => {
+    if (!models.XubioConfig) return null;
+    try {
+        const [diag, armado, validacion, emision] = await Promise.all([
+            import('../../xubio/services/diagnostico.service.js'),
+            import('../../xubio/services/armado.service.js'),
+            import('../../xubio/services/validacion.service.js'),
+            import('../../xubio/services/emision.service.js')
+        ]);
+        return { diag, armado, validacion, emision };
+    } catch {
+        return null;
+    }
+};
+
+/**
+ * Qué se le mandaría a Xubio por este lote, si se pudiera.
+ *
+ * No lanza NUNCA: esto alimenta una vista previa, y que Xubio esté caído no puede dejar sin
+ * respuesta a la pregunta «¿qué voy a facturar este mes?». Lo que no se pudo resolver se
+ * cuenta como motivo, no como error.
+ * @param {object} models - Modelos de la app.
+ * @param {number[]} abonoIds - Los abonos que SÍ se van a facturar (sin los ya facturados).
+ * @param {number} anio - Año del período.
+ * @param {number} mes - Mes del período.
+ * @returns {Promise<object>} El estado de la emisión para este lote.
+ */
+const previsualizarXubio = async (models, abonoIds, anio, mes) => {
+    const x = await xubioSiEstá(models);
+    if (!x) return { disponible: false, motivo: 'La integración con Xubio no está instalada.' };
+    if (!abonoIds.length) return { disponible: true, puedeEmitir: true, comprobantes: [], bloqueantes: [] };
+
+    const estado = await x.diag.estado(models).catch(e => ({ conectado: false, motivo: e.message }));
+    if (!estado.conectado) {
+        return {
+            disponible: false,
+            motivo: estado.credencialesCargadas
+                ? `No se puede conectar con Xubio: ${estado.motivo ?? 'sin detalle'}`
+                : 'Faltan las credenciales de Xubio. Cargalas en Configuración → Xubio.'
+        };
+    }
+
+    try {
+        const v = await x.validacion.validarEmision(models, abonoIds, { profundo: true });
+        if (!v.puedeEmitir) {
+            return { disponible: true, puedeEmitir: false, motivo: v.motivo, bloqueantes: v.bloqueantes, comprobantes: [] };
+        }
+        const armado = await x.armado.armarComprobantes(models, { abonoIds, anio, mes });
+        return { disponible: true, puedeEmitir: true, bloqueantes: [], ...armado };
+    } catch (e) {
+        return { disponible: true, puedeEmitir: false, motivo: e.message, bloqueantes: e.detalle ?? [], comprobantes: [] };
+    }
+};
+
+/**
  * Preview de facturación de un período: qué se factura, qué ya estaba facturado y el total.
  * Puro: no escribe.
  * @param {object} models - Modelos de la app.
@@ -773,7 +596,18 @@ export const previewFacturacion = async (models, ids, anioIn, mesIn) => {
         };
     });
 
-    return { anio, mes, rows, total, aFacturar: rows.filter(r => !r.yaFacturado).length, yaFacturados: yaSet.size, cotizacion: config.cotizacion };
+    // Los comprobantes se arman SOLO con lo que se va a facturar: incluir los ya facturados
+    // mostraría una factura que nunca se va a emitir, con su total inflado.
+    const pendientes = rows.filter(r => !r.yaFacturado).map(r => r.abonoId);
+    const xubio = await previsualizarXubio(models, pendientes, anio, mes);
+
+    return {
+        anio, mes, rows, total,
+        aFacturar: pendientes.length,
+        yaFacturados: yaSet.size,
+        cotizacion: config.cotizacion,
+        xubio
+    };
 };
 
 /**
@@ -844,6 +678,68 @@ export const aplicarFacturacion = async (models, userId, ids, anio, mes, operati
 };
 
 /**
+ * Factura un período **y lo emite en Xubio**, que desde ahora es UNA sola operación.
+ *
+ * ## Por qué una sola
+ *
+ * Antes eran dos trabajos separados: facturar acá y después cargarlo a mano en el ERP, con una
+ * pantalla —«Cambios para el ERP»— cuyo único propósito era no perder el hilo entre los dos.
+ * Esa pantalla desapareció porque el paso manual desapareció.
+ *
+ * ## Si Xubio no puede emitir, NO se factura
+ *
+ * Decisión del negocio, y es la que hace que la unificación sirva: si un comprobante lo rechaza
+ * Xubio, ese abono queda **sin facturar** y se reintenta cuando se resuelva. La alternativa
+ * —registrar igual y dejar la emisión pendiente— reintroduce exactamente los dos estados
+ * desalineados que esto viene a sacar.
+ *
+ * Esto NO lo decide esta función: lo garantiza `emision.service.js`, que registra la
+ * facturación interna **solo de los comprobantes que efectivamente se emitieron**.
+ *
+ * ## La excepción: Xubio sin configurar
+ *
+ * Si la integración no está instalada o no tiene credenciales, se factura solo acá. No es un
+ * atajo: el módulo `xubio` es pluggable y facturar no puede dejar de funcionar en una
+ * instalación que no lo use. La respuesta lo dice en `xubio.motivo`, y la vista previa lo
+ * avisa ANTES de confirmar, para que nadie descubra después que no se emitió.
+ * @param {object} models - Modelos de la app.
+ * @param {number|null} userId - Quién factura.
+ * @param {number[]} ids - Abonos seleccionados.
+ * @param {number} anio - Año del período.
+ * @param {number} mes - Mes del período.
+ * @param {string} operationId - UUID del cliente para idempotencia.
+ * @param {string|null} [noEmitir] - Si hay motivo para NO emitir, el texto que lo explica.
+ * @returns {Promise<object>} Lo facturado y, si hubo, el detalle de la emisión.
+ */
+export const facturarPeriodo = async (models, userId, ids, anio, mes, operationId, noEmitir = null) => {
+    const { anio: a, mes: m } = checkPeriodo(anio, mes);
+    const preview = await previewFacturacion(models, ids, a, m);
+    const pendientes = preview.rows.filter(r => !r.yaFacturado).map(r => r.abonoId);
+
+    const sinEmitir = async (motivo) => {
+        const r = await aplicarFacturacion(models, userId, ids, a, m, operationId);
+        return { ...r, xubio: { emitido: false, motivo } };
+    };
+
+    if (!pendientes.length) return sinEmitir('No había nada para facturar en el período.');
+    // El motivo lo arma el controller (permiso, o un pedido explícito de no emitir): son
+    // causas distintas y cada una manda a mirar un lugar distinto.
+    if (noEmitir) return sinEmitir(noEmitir);
+    if (!preview.xubio?.disponible) return sinEmitir(preview.xubio?.motivo ?? 'Xubio no está disponible.');
+
+    const x = await xubioSiEstá(models);
+    // `emitir` hace el portón, arma, manda a Xubio y registra la facturación de lo que salió.
+    const emision = await x.emision.emitir(models, { abonoIds: pendientes, anio: a, mes: m, userId, operationId });
+
+    return {
+        facturados: emision.facturacion.registradas,
+        total: emision.facturacion.total,
+        omitidos: preview.yaFacturados,
+        xubio: { emitido: true, ...emision }
+    };
+};
+
+/**
  * Lista facturaciones (histórico) con filtros y paginación. Las anuladas se excluyen
  * por defecto (incluirAnuladas=true las muestra, marcadas).
  * @param {object} models - Modelos de la app.
@@ -889,7 +785,38 @@ export const listFacturaciones = async (models, query = {}) => {
     // Total en pesos del set filtrado completo (solo vigentes, para el tile).
     const totalPesos = Number(await Facturacion.sum('montoPesos', { where: { ...where, anuladaAt: null } })) || 0;
 
-    return { rows: rows.map(r => r.toJSON()), count, page, limit, totalPesos };
+    const filas = rows.map(r => r.toJSON());
+    return { rows: await conEmisionXubio(models, filas), count, page, limit, totalPesos };
+};
+
+/**
+ * Le agrega a cada facturación el estado de su comprobante en Xubio.
+ *
+ * ⚠️ **Se consulta en una sola query por página, no una por fila**: varias facturaciones del
+ * mismo mes comparten comprobante (uno agrupa todos los abonos de un cliente + forma), así que
+ * el N+1 acá sería además redundante.
+ *
+ * Una facturación SIN comprobante no es una anomalía: así quedó todo lo facturado antes de que
+ * existiera la integración, y así queda lo que se factura con Xubio sin configurar. Por eso el
+ * campo es `null` y no un estado inventado tipo «pendiente», que invitaría a buscar en Xubio
+ * algo que nunca se mandó.
+ * @param {object} models - Modelos de la app.
+ * @param {object[]} filas - Facturaciones ya serializadas.
+ * @returns {Promise<object[]>} Las mismas filas con `xubio` adentro.
+ */
+const conEmisionXubio = async (models, filas) => {
+    const { XubioComprobante } = models;
+    const ids = [...new Set(filas.map(f => f.xubioComprobanteId).filter(v => v != null))];
+    if (!XubioComprobante || !ids.length) return filas.map(f => ({ ...f, xubio: null }));
+
+    const comprobantes = await XubioComprobante.findAll({
+        where: { id: { [Op.in]: ids } },
+        // Sin `payload` ni `respuesta`: son dos JSON enteros por fila y acá no se miran.
+        attributes: ['id', 'externalId', 'estado', 'numeroDocumento', 'cae', 'total', 'error', 'nota', 'resueltoAMano'],
+        raw: true
+    });
+    const porId = new Map(comprobantes.map(c => [c.id, c]));
+    return filas.map(f => ({ ...f, xubio: porId.get(f.xubioComprobanteId) ?? null }));
 };
 
 /**
