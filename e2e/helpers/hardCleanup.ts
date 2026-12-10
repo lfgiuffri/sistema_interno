@@ -44,7 +44,11 @@ export async function hardDeleteByPath(cleanupPath: string): Promise<void> {
       'areas': 'areas',
       'clientes': 'clientes',
       'servicios': 'servicios',
-      'formas-facturacion': 'formas_facturacion',
+      // ⚠️ `formas_facturacionS`: Sequelize pluraliza así. El typo sin la `s` final hizo que
+      // esta limpieza no borrara NADA durante meses — y como todo esto es best-effort, el
+      // DELETE contra una tabla inexistente moría en el catch sin decir una palabra.
+      // Se acumularon 232 formas de prueba hasta que aparecieron en la pantalla de Xubio.
+      'formas-facturacion': 'formas_facturacions',
       'abonos': 'abonos',
       'proyectos': 'proyectos',
       'espacios': 'espacios_trabajo',
@@ -137,8 +141,16 @@ export async function hardDeleteByPath(cleanupPath: string): Promise<void> {
       await conn.query('UPDATE tareas SET asignadoA = NULL WHERE asignadoA = ?', [Number(parts[1])]);
       await conn.query('DELETE FROM users WHERE id = ?', [Number(parts[1])]);
     }
-  } catch {
-    // best-effort: un fallo de limpieza no debe romper la suite
+  } catch (e) {
+    // Best-effort con una excepción: si la tabla NO EXISTE, el mapa está mal y hay que
+    // enterarse. Sin este aviso un typo deja de limpiar en silencio y la basura se acumula
+    // hasta que alguien la ve en una pantalla (pasó: 232 formas de facturación).
+    const msg = (e as { code?: string; message?: string })?.code === 'ER_NO_SUCH_TABLE'
+      ? `⚠️ [hardCleanup] tabla inexistente limpiando "${cleanupPath}": ${(e as Error).message}\n`
+        + '   El mapa `catalogTables` apunta a una tabla que no existe. La limpieza NO se hizo.'
+      : null;
+    if (msg) console.error(msg);
+    // El resto se ignora: un fallo de limpieza no debe romper la suite.
   } finally {
     await conn?.end().catch(() => null);
   }

@@ -28,6 +28,11 @@ export const defineAbonoModel = (db) => {
         fechaUltimaActualizacion: { type: DataTypes.DATEONLY, allowNull: true },
         formaFacturacionId: { type: DataTypes.INTEGER, allowNull: true },
         observaciones: { type: DataTypes.TEXT, allowNull: true },
+        // Override del producto de Xubio para ESTE abono. Lo normal es que el producto se
+        // deduzca del servicio + el monto en dólares (`xubio/producto.service.js`); esta
+        // columna es el escape para lo que la convención no cubre (una variante «SIN IVA», un
+        // monto sin producto). Si está cargada, gana sobre todo lo demás.
+        xubioProductoId: { type: DataTypes.INTEGER, allowNull: true },
         activo: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: false }
     }, {
         timestamps: true,

@@ -17,7 +17,11 @@ export const defineAreaModel = (db) => {
         descripcion: { type: DataTypes.STRING(255), allowNull: true },
         // Orden manual de presentación (rige listados y estadísticas).
         orden: { type: DataTypes.INTEGER, allowNull: false, defaultValue: 0 },
-        activo: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: true }
+        activo: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: true },
+        // Mapeo con el ERP: centro de costo de Xubio. Va en el ÁREA y no en el servicio
+        // porque el servicio ya tiene `areaId` y lo hereda — menos filas que mapear y un
+        // solo lugar donde puede quedar desincronizado.
+        xubioCentroCostoId: { type: DataTypes.INTEGER, allowNull: true }
     }, {
         timestamps: true,
         paranoid: true,

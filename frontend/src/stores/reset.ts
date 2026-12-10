@@ -20,6 +20,7 @@ import { useEmpleadosStore } from './empleados'
 import { useSueldosStore } from './sueldos'
 import { useNotificacionesStore } from './notificaciones'
 import { useIncidenciasStore } from './incidencias'
+import { useXubioStore } from './xubio'
 import { useSettingsState } from '@/views/dashboard/settings/useSettingsState'
 
 /** Resetea el estado de todos los feature stores (llamar junto a `authStore.logout()`). */
@@ -40,5 +41,6 @@ export function resetAllStores(): void {
   // Ojo: los stores del PORTAL (`stores/portal/*`) NO van acá. Este reset es del sistema
   // interno; el portal tiene su propia sesión y su propia limpieza.
   useIncidenciasStore().reset()
+  useXubioStore().reset()
   useSettingsState().reset()
 }

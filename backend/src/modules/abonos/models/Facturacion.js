@@ -35,7 +35,11 @@ export const defineFacturacionModel = (db) => {
         anuladaPor: { type: DataTypes.INTEGER, allowNull: true },
         motivoAnulacion: { type: DataTypes.STRING(255), allowNull: true },
         // Idempotencia del flujo facturar.
-        operationId: { type: DataTypes.STRING(64), allowNull: true }
+        operationId: { type: DataTypes.STRING(64), allowNull: true },
+        // Qué comprobante de Xubio respalda esta facturación, si se emitió desde el sistema.
+        // Null = se registró acá nomás (facturación interna sin emitir en el ERP), que es lo
+        // que pasó con todo lo anterior a la fase 3 de la integración.
+        xubioComprobanteId: { type: DataTypes.INTEGER, allowNull: true }
     }, {
         timestamps: true,
         updatedAt: false, // el registro no se edita: solo se anula (campos de anulación)

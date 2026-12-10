@@ -31,6 +31,15 @@ export const validateCreate = [
     body('fechaUltimaActualizacion').optional({ nullable: true, checkFalsy: true }).isDate(),
     body('formaFacturacionId').optional({ nullable: true }).isInt({ min: 0 }),
     body('observaciones').optional({ nullable: true, checkFalsy: true }).isString().trim(),
+    // Override del producto de Xubio para este abono. Lo normal es dejarlo vacío: el producto
+    // se deduce del servicio + el monto en USD. Va con `values: 'undefined'` y no con
+    // `nullable: true` porque mandar null es DESFIJARLO, y `optional({nullable:true})` saltea
+    // la validación y pierde el null en `matchedData` — el campo nunca llegaría y el endpoint
+    // devolvería 200 sin hacer nada (la misma trampa que ya mordió en el mapeo de Xubio).
+    body('xubioProductoId').optional({ values: 'undefined' })
+        .custom(v => v === null || (Number.isInteger(Number(v)) && Number(v) > 0))
+        .withMessage('El producto de Xubio debe ser un id válido o null')
+        .customSanitizer(v => (v === null ? null : Number(v))),
     body('activo').optional().isBoolean(),
     validator
 ];

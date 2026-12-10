@@ -734,5 +734,121 @@ export default [
         metodo: 'DELETE',
         path: '/xubio/credenciales',
         resumir: () => 'Se borran las credenciales de Xubio. La integración deja de funcionar para todo el sistema.'
+    },
+    {
+        nombre: 'xubio_emisiones',
+        capability: 'xubio:read',
+        escribe: false,
+        descripcion: 'Historial de comprobantes emitidos en Xubio desde el sistema. Tres estados: `emitido`, `error` '
+            + '(Xubio rechazó el pedido, así que NO creó nada y se puede reintentar) y `enviando` '
+            + '(se cortó la comunicación en el medio y NO se sabe si el comprobante existe allá — esos '
+            + 'piden que una persona mire Xubio y los resuelva desde la pantalla). El campo `pendientes` '
+            + 'cuenta esos últimos. No devuelve el payload ni la respuesta completos: están en el detalle.',
+        metodo: 'GET',
+        path: '/xubio/emisiones',
+        entrada: {
+            anio: { type: 'integer', description: 'Año del período.' },
+            mes: { type: 'integer', description: 'Mes del período (1-12).' },
+            estado: opcion(['enviando', 'emitido', 'error'], 'Filtrar por estado.'),
+            clienteId: id('Filtrar por cliente.')
+        }
+    },
+    {
+        nombre: 'xubio_emision_ver',
+        capability: 'xubio:read',
+        escribe: false,
+        descripcion: 'Detalle de una emisión, con el payload EXACTO que se le mandó a Xubio y lo que contestó. '
+            + 'Es la única respuesta confiable a «¿qué le mandamos?»: reconstruirlo después es imposible porque '
+            + 'el abono, la cotización y el catálogo de Xubio ya se movieron.',
+        metodo: 'GET',
+        path: '/xubio/emisiones/{id}',
+        entrada: { id: id('Id de la emisión.') },
+        requeridos: ['id']
+    },
+    {
+        nombre: 'xubio_mapeo',
+        capability: 'xubio:read',
+        escribe: false,
+        descripcion: 'Estado COMPLETO del mapeo con Xubio: nuestras entidades (clientes, servicios, áreas, formas), los catálogos de Xubio para elegir, qué está apareado y las sugerencias por nombre de lo que falta. Es lo que necesita la pantalla de mapeo en una sola llamada.',
+        metodo: 'GET',
+        path: '/xubio/mapeo'
+    },
+    {
+        nombre: 'xubio_mapear',
+        capability: 'xubio:config',
+        escribe: true,
+        descripcion: 'Aplica un mapeo EN LOTE y en una transacción. `tipo` es una lista cerrada; los campos que acepta cada uno: clientes → xubioClienteId · servicios → xubioProductoId (el producto BASE: el de cada línea se deduce sumándole el monto en USD del abono) · areas → xubioCentroCostoId · formas → xubioPuntoVentaId, xubioCondicionDePago (1 = cuenta corriente, 2 = contado) y facturaConIva. ⚠️ `facturaConIva` NO es un id de Xubio y NO admite null: decide si la línea lleva el producto normal o el «SIN IVA», que allá es un producto distinto. Una forma lleva IVA o no lo lleva. ⚠️ Un id en `null` DESMAPEA, que es una operación legítima (se apareó mal, o el producto se borró en Xubio). ⚠️ Guardar NO valida contra la API de Xubio: un id inexistente allá queda acá como mapeado hasta que falle la emisión.',
+        metodo: 'PUT',
+        path: '/xubio/mapeo/{tipo}',
+        entrada: {
+            tipo: opcion(['clientes', 'servicios', 'areas', 'formas'], 'Qué se mapea.'),
+            filas: {
+                type: 'array',
+                description: 'Filas a mapear: [{ id, <campo>: idDeXubio | null }].',
+                items: {
+                    type: 'object',
+                    properties: {
+                        id: { type: 'integer', minimum: 1, description: 'Id NUESTRO de la fila.' },
+                        xubioClienteId: { type: ['integer', 'null'], description: 'Id del cliente en Xubio.' },
+                        xubioProductoId: { type: ['integer', 'null'], description: 'Id del producto de venta en Xubio. En servicios es el producto BASE: el de cada línea se deduce sumándole el monto en USD del abono y, si la forma no lleva IVA, el sufijo « SIN IVA».' },
+                        facturaConIva: { type: 'boolean', description: 'Solo para formas: si es false, las líneas van con el producto «SIN IVA» de Xubio.' },
+                        xubioCentroCostoId: { type: ['integer', 'null'], description: 'Id del centro de costo en Xubio.' },
+                        xubioPuntoVentaId: { type: ['integer', 'null'], description: 'Id del punto de venta en Xubio.' },
+                        xubioCondicionDePago: { type: ['integer', 'null'], description: '1 = cuenta corriente · 2 = contado.' }
+                    },
+                    required: ['id']
+                }
+            }
+        },
+        requeridos: ['tipo', 'filas']
+    },
+    {
+        nombre: 'xubio_config_ver',
+        capability: 'xubio:read',
+        escribe: false,
+        descripcion: 'Configuración global del comprobante: lista de precios, vendedor y depósito. Es lo que es igual para todas las facturas. ⚠️ La provincia NO está acá: sale del cliente de Xubio (uno de Rosario factura Santa Fe, uno de CABA factura CABA).',
+        metodo: 'GET',
+        path: '/xubio/config'
+    },
+    {
+        nombre: 'xubio_config_guardar',
+        capability: 'xubio:config',
+        escribe: true,
+        descripcion: 'Guarda la configuración global del comprobante. Los ids salen de xubio_catalogo (listas-precio, vendedores, depositos). Un campo en `null` lo VACÍA.',
+        metodo: 'PUT',
+        path: '/xubio/config',
+        entrada: {
+            listaPrecioId: { type: ['integer', 'null'], description: 'Lista de precios de Xubio.' },
+            vendedorId: { type: ['integer', 'null'], description: 'Vendedor de Xubio.' },
+            depositoId: { type: ['integer', 'null'], description: 'Depósito de Xubio.' },
+            tipoComprobante: { type: 'integer', minimum: 1, maximum: 6, description: '1 = Factura (el único caso hoy).' }
+        }
+    },
+    {
+        nombre: 'xubio_preview_emision',
+        capability: 'xubio:read',
+        escribe: false,
+        descripcion: 'FASE 2: arma el comprobante que se le mandaría a Xubio y lo devuelve SIN emitirlo. NO escribe en Xubio ni acá. Agrupa en un comprobante por cliente + forma de facturación, con una LÍNEA POR ABONO (verificado contra una factura real). Devuelve el payload completo campo por campo, los montos ya convertidos a pesos y el IVA de cada línea según la tasa del producto. ⚠️ Pasa primero por el portón: si falta mapear algo da 409 diciendo qué. ⚠️ `abonoIds` es obligatorio — armar los comprobantes de «todo lo activo» sin pedirlo es el descuido que termina en una emisión masiva por accidente.',
+        metodo: 'POST',
+        path: '/xubio/preview-emision',
+        entrada: {
+            abonoIds: { type: 'array', items: { type: 'integer', minimum: 1 }, description: 'Abonos a incluir. Obligatorio.' },
+            anio: { type: 'integer', minimum: 2000, maximum: 2100, description: 'Año del período.' },
+            mes: { type: 'integer', minimum: 1, maximum: 12, description: 'Mes del período.' },
+            fecha: { type: 'string', description: 'Fecha del comprobante (YYYY-MM-DD). Por defecto hoy.' }
+        },
+        requeridos: ['abonoIds', 'anio', 'mes']
+    },
+    {
+        nombre: 'xubio_validar_emision',
+        capability: 'xubio:read',
+        escribe: false,
+        descripcion: 'EL PORTÓN: dice si se puede facturar en Xubio y, si no, QUÉ falta mapear y de qué entidades (por nombre, no por id). Sin `abonoIds` mira todos los abonos activos; con una lista, SOLO lo que esos abonos tocan — exigir los 56 clientes para facturarle a 10 sería un portón que nunca se abre. ⚠️ Distingue dos niveles: `bloqueante` (sin eso no se puede armar el comprobante: cliente, producto, centro de costo, punto de venta, condición de pago) y `advertencia` (campos que el swagger de Xubio marca obligatorios pero que no está verificado que su API exija — la empresa factura hoy sin ningún vendedor cargado). Solo los bloqueantes cierran el portón. ⚠️ Con `profundo` resuelve ADEMÁS el producto de cada línea contra el catálogo de Xubio: el producto no se mapea, se deduce del servicio + el monto en USD del abono, así que un abono cuyo monto no tiene producto creado allá bloquea aunque todo el mapeo figure completo. Esa variante necesita credenciales de Xubio; sin `profundo` la respuesta es local y sale aunque su API esté caída.',
+        metodo: 'POST',
+        path: '/xubio/validar-emision',
+        entrada: {
+            abonoIds: ids('Abonos a facturar. Omitir para mirar todos los activos.'),
+            profundo: { type: 'boolean', description: 'Resolver también el producto de cada línea contra Xubio. Es lo que hace la emisión; cuesta una llamada a su API.' }
+        }
     }
 ];

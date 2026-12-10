@@ -724,28 +724,142 @@ que sigue es por qué está hecho así.
   Mantenimiento) para el historial y la aprobación del canario; el lanzamiento sale de la ficha
   del servidor o de la selección múltiple del listado.
 
-## Módulo `xubio` — integración con el ERP (2026-12-04, FASE 0)
+## Módulo `xubio` — integración con el ERP (2026-12-10, FASE 3)
 
-Objetivo final: emitir la facturación mensual de abonos desde el Sistema Interno. Hoy es
-**solo lectura**. Doc completa en `docs/modules/xubio.md`.
+Emite la facturación mensual de abonos desde el Sistema Interno. Doc completa en
+`docs/modules/xubio.md`.
 
 - ⚠️ **La API de Xubio NO tiene abonos.** Buscando `abono`, `recurren`, `suscrip`, `plantilla`,
   `periodic` y `renov` en TODO su swagger: cero coincidencias. El abono que se ve en Xubio es
   una función de su interfaz. **Consecuencia**: el problema «N abonos nuestros = 1 abono de
   Xubio» no es un mapeo, es un AGRUPAMIENTO al emitir — y `POST /abonos/facturar` ya agrupa.
-  Una factura por **cliente + forma de facturación**, con una línea por servicio.
+  Una factura por **cliente + forma de facturación**, con una línea por **abono** (verificado
+  contra una factura real: sus 8 líneas llevan la descripción del abono — «Amayra», «Wilson»).
   ⚠️ La doc navegable de Xubio renderiza los recursos por JavaScript; el spec real está en
   `https://xubio.com/API/1.1/swagger.json` (OpenAPI 2.0, 63 endpoints).
 - **Decisiones del negocio**: el sistema EMITE (no solo prepara); agrupa por cliente + forma de
   facturación; **todo se factura en ARS** (lo que está en USD se convierte con `precioEnPesos`
   + `REDONDEO_ABONOS`, la regla que ya existe); los **CUIT viven en Xubio** y no se replican
-  acá; el **CAE queda en Xubio** porque hay clientes sin factura electrónica.
+  acá; el **CAE queda en Xubio** porque hay clientes sin factura electrónica; el **centro de
+  costo sale del ÁREA** del servicio.
 - ⚠️ **Emitir exige 25 campos obligatorios en el comprobante y 10 por línea.** `puntoVenta` y
   `condicionDePago` van a vivir en `formas_facturacion` (hoy solo tiene `nombre`);
   `centroDeCosto` es **por LÍNEA** y falta definir si sale del servicio o del área;
-  `listaDePrecio`, `vendedor`, `deposito` y `provincia` son configuración global.
+  `listaDePrecio`, `vendedor` y `deposito` son configuración global; la **provincia NO** (sale del cliente).
   Tres campos (`numeroDocumento`, `cantComprobantesEmitidos`, `mailEstado`) el swagger los
   marca obligatorios y **no los documenta**: hay que probarlos, no deducirlos.
+- **FASE 1 (2026-12-09): el mapeo.** Migración `0020`. Dónde vive cada pieza y por qué:
+  `clientes.xubioClienteId`, `servicios.xubioProductoId`, **`areas.xubioCentroCostoId`** (el
+  centro de costo va en cada LÍNEA y el servicio lo hereda de su área: con 8 servicios en 2
+  áreas, mapear 2 cosas en vez de 8 es menos superficie para desincronizar),
+  **`formas_facturacions.xubioPuntoVentaId` + `xubioCondicionDePago`** (cada forma es una
+  IDENTIDAD FISCAL distinta —SRL, los dos monotributos, la sucursal— y factura con su propio
+  punto de venta; es la misma razón por la que un comprobante agrupa por cliente + forma), y
+  `xubio_config` (fila única) para lo global: lista de precios, vendedor y depósito.
+  Pantalla **Administración → Xubio (ERP)**. Escribir el mapeo pide `xubio:config`, la misma
+  que las credenciales: las dos son «configurar la integración», y una capability nueva nace
+  sin que nadie la tenga.
+- ⚠️ **El mapeo se guarda EN LOTE y en una transacción**: a medias deja un conjunto que
+  `/xubio/preparacion` da por bueno en parte y nadie sabe cuál parte. `:tipo` es lista cerrada
+  con columnas whitelisteadas — si no, lo que llega del navegador elige qué modelo se escribe.
+  Un id en **`null` DESMAPEA** (se apareó mal, o se borró en Xubio).
+  ⚠️ Para eso **`optional({ nullable: true })` NO sirve**: saltea la validación, el campo no
+  entra en `matchedData`, el null se pierde y el endpoint devuelve **200 sin hacer nada** —
+  la misma clase de bug que el input de precio del abono. Va `optional({ values: 'undefined' })`
+  + un `custom` que acepte null. Lo cubre M26.11.
+- 🔴 **EL PORTÓN: si falta mapear algo bloqueante, NO se factura** (`validacion.service.js`).
+  Regla del negocio: un comprobante con un dato mal no se corrige editándolo, hay que hacer una
+  nota de crédito y para entonces el número ya salió. Vive en el SERVIDOR y en UN lugar: la
+  emisión de la Fase 3 va a llamar a `exigirMapeoCompleto` (que LANZA 409, no devuelve un
+  booleano que se pueda ignorar) y `/xubio/preparacion` llama a la misma función — si fueran
+  dos, la pantalla podría decir «listo» mientras la emisión rechaza.
+  **Se ACOTA al lote** (`POST /xubio/validar-emision` con `abonoIds`): exigir los 56 clientes
+  para facturarle a 10 sería un portón que nunca se abre. Y lo que falta se NOMBRA, no se
+  cuenta. Tests M26.12-14.
+- ⚠️ **Dos niveles, y la diferencia importa.** BLOQUEANTE: `cliente`, `producto`,
+  `centroDeCosto`, `puntoVenta`, `condicionDePago` — sin eso no se arma el payload.
+  ADVERTENCIA: `listaDePrecio`, `vendedor`, `deposito`, `provinciaCliente`. El swagger los marca
+  `required`, pero **su lista no es confiable**: 25 de 43 campos, incluidos
+  `cantComprobantesEmitidos` y `mailEstado` — generada del bean de Java, no curada. Y la
+  empresa **factura hoy sin ningún vendedor cargado**, así que ése no puede ser obligatorio.
+  Se resuelve con UNA factura de prueba (contra la empresa real: no hay sandbox), no
+  discutiendo el swagger. Promover una pieza es cambiar una palabra en `PIEZAS_GLOBALES`.
+  ⚠️ Un **servicio sin área** es su propio bloqueante (`servicioSinArea`): el centro de costo
+  sale del área, así que el mensaje tiene que decir «asignale un área», no «mapeá el centro».
+- 🔴 **El PRODUCTO de cada línea NO es un mapeo** (2026-12-09, migración `0021`, revisa la
+  Fase 1): Xubio tiene un producto por servicio **+ monto en dólares**, y encima duplicado con y
+  sin IVA («Abono Desarrollo Sitio web» / «… 80» / «… 100» / «… 150» / «… 200»…). Una factura
+  real usa CINCO productos distintos y cuatro de sus líneas son del mismo servicio, así que
+  `servicios.xubioProductoId` 1:1 habría mandado todo con el genérico. Ahora ese campo es el
+  producto **BASE** —la raíz del nombre— y el final se deduce en `producto.service.js`: en USD
+  se busca por nombre EXACTO `«<base> <monto>»`, en ARS va el base tal cual (es como factura la
+  empresa hoy). ⚠️ **Exacto y no «contiene»**: «… 10» es prefijo de «… 100», y ahí un abono de
+  USD 10 se factura como uno de USD 100. ⚠️ **Si no existe, BLOQUEA y no cae al base** — el
+  genérico es otro precio; es un caso real (no existe «… 50», sí «50 SIN IVA»). Las variantes
+  SIN IVA quedan fuera de la convención a propósito: hoy ningún dato dice qué abono va sin IVA,
+  así que deducirlo sería inventarlo, y para eso está `abonos.xubioProductoId`, el override por
+  abono que gana sobre todo. Medido contra la factura `A-00002-00001360`: acierta 7 de 7.
+- 🔴 **El IVA sale de la FORMA de facturación** (2026-12-09, migración `0022`): si el punto de
+  venta no es WEBSERVICES, el producto que va es el **«SIN IVA»**, que en Xubio es un producto
+  distinto. No es un caso de borde — **30 de los 69 abonos activos** salen por una forma que no
+  es la SRL. Es el paso 4 de la regla del producto: al nombre compuesto se le suma `« SIN IVA»`.
+  ⚠️ La bandera vive en **`formas_facturacions.facturaConIva`** y NO se deduce comparando el
+  nombre del punto de venta: ese nombre vive en Xubio y si alguien lo renombra, todas las
+  facturas se dan vuelta en silencio; además la forma YA es la identidad fiscal, que es lo que
+  determina el IVA. No admite null (un tercer estado habría que adivinarlo al emitir) y un abono
+  SIN forma **bloquea** con ese mensaje en vez de asumir que lleva IVA.
+  ⚠️ **El bug que escondió**: comparar `facturaConIva === false` no funciona — las consultas van
+  con `raw: true` y ahí MariaDB devuelve el TINYINT(1) como **número** (`0`/`1`), así que
+  `0 === false` es falso, el sufijo no se agregaba nunca y las 30 líneas sin IVA se habrían
+  facturado CON IVA, sin un solo error a la vista. Se ve MIDIENDO («¿cuántas resolvieron sin
+  IVA?» daba cero), no leyendo el código. Lo cubre M26.18, que compara con `!!` y dice por qué.
+  ⚠️ No todos los tiers tienen variante SIN IVA (hay hasta 200; 300 y 500 no): eso es un
+  producto a crear en Xubio, y el portón lo nombra.
+- 🔴 **La provincia sale del CLIENTE y no se guarda** (migración `0022`): no es global —uno de
+  Rosario factura «Santa Fe», uno de CABA «Ciudad Autónoma de Buenos Aires»— y el `clienteBean`
+  de Xubio **ya la trae**, así que se lee de ahí al emitir, igual que los CUIT. `xubio_config.
+  provinciaId` se ELIMINÓ junto con su selector: una configuración que se carga y el sistema
+  ignora es peor que no tenerla. La capa profunda valida que el cliente la tenga ALLÁ (pieza
+  `provinciaCliente`); medido, **6 de 56 no la tienen**. Es advertencia y no bloqueante porque
+  entra en el tier de «no verificado» y es plausible que Xubio la complete sola desde el cliente.
+- ⚠️ **La validación tiene DOS capas y la diferencia es el punto**: la local (`productoBase`)
+  mira solo nuestras columnas y por eso `/xubio/preparacion` sigue andando sin credenciales; la
+  profunda (`productoLinea`, `validarEmision(..., { profundo: true })`) resuelve el producto
+  contra el catálogo de Xubio. `exigirMapeoCompleto` usa SIEMPRE la profunda. Medido en el lote
+  de un cliente real: la superficial dice «todo listo» y la profunda encuentra el bloqueante.
+  Los nombres distintos no son cosméticos — `producto: 3/3 OK` se leía como «no falta nada».
+- ⚠️ **Verificado contra una factura real** (2026-12-09), que es lo que resolvió la pregunta de
+  qué campos exige Xubio: el comprobante **no trae `vendedor` ni como clave** (así que su 401 ya
+  no bloquea la Fase 3), y `listaDePrecio`, `deposito` y `provincia` SÍ vienen cargados con lo
+  que parecen defaults de la cuenta (`20001` «Precio 1», `-2` «Depósito Universal», `43` CABA).
+- ⚠️ **Guardar un mapeo NO valida contra Xubio** (sería una llamada por fila, inusable con 56
+  clientes): un id borrado allá figura acá como mapeado hasta que falle la emisión.
+- **`/xubio/preparacion` funciona SIN credenciales**: los conteos del mapeo son datos NUESTROS
+  y salen aunque Xubio esté caído; solo las sugerencias por nombre degradan, con el motivo a
+  la vista. Lo que más se mira —«¿cuánto falta mapear?»— no puede depender de un tercero.
+- ⚠️ **Al guardar un mapeo, el store APLICA lo guardado sobre las filas locales.** La pantalla
+  muestra el valor pendiente si lo hay y si no el de la fila; al guardar limpia los pendientes,
+  así que sin ese parcheo los selects caían al valor viejo y se veían todos en «sin mapear»
+  aunque el guardado hubiera salido bien. Se parchea en memoria en vez de repedir
+  `/xubio/mapeo`, que trae de nuevo los 8 catálogos de Xubio en serie.
+  ⚠️ Para reproducir ese bug hay que partir de un valor DISTINTO al que se elige: si coinciden,
+  el síntoma no aparece y un test ingenuo pasa con el bug puesto.
+- **Las sugerencias no se aplican solas**: solo las coincidencias ÚNICAS, y la pantalla las
+  deja como cambio PENDIENTE para que una persona revise y guarde. Aceptar una ambigua
+  automáticamente es cómo se termina facturando al cliente equivocado.
+- **Los selects del mapeo son `components/shared/SelectBuscable.vue`**, no `<select>` nativos:
+  con 114 clientes el nativo obliga a recorrerlos a ojo, porque su salto por teclado matchea el
+  PRINCIPIO del texto y acá los nombres son razones sociales. Busca parcial, sin acentos y por
+  palabras sueltas **en cualquier orden** («cortineria» encuentra «ALCIDES OSCAR VOLPI (La
+  Cortinería)»); no acepta texto libre —un id mal tipeado termina en una factura al cliente
+  equivocado— y tope de 50 filas diciendo cuántas quedaron afuera. Es genérico: sirve para
+  cualquier lista larga.
+  ⚠️ **Un solo input, no un botón que se cambia por un input al abrir.** Esa primera versión
+  NO ABRÍA NUNCA: el botón se desmontaba al hacer clic, su `focusout` salía con `relatedTarget`
+  en null y el handler cerraba en el mismo tick. Sin error en consola ni en `vue-tsc`, con el
+  HTML idéntico antes y después — solo se ve manejando un navegador. El input escucha `focus`
+  **y** `click` porque Escape no mueve el foco y el clic siguiente no dispara `focus`. Lo cubre
+  **M26.U1**, el primer test de UI fuera de login.
 - ⚠️ **Xubio NO tiene ambiente de pruebas** («los cambios impactarán sobre la empresa del
   token»). Por eso `llamar()` tiene un **guard explícito que rechaza todo lo que no sea GET**:
   lo que impide un accidente es que no haya camino, no que esté documentado que no lo hay.
@@ -763,12 +877,223 @@ Objetivo final: emitir la facturación mensual de abonos desde el Sistema Intern
 - **Dos capabilities**: `xubio:read` (estado, catálogos, conciliación) y `xubio:config`
   (credenciales) — quien carga las credenciales elige contra qué EMPRESA de Xubio trabaja todo
   el sistema, y eso no es lo mismo que leer un listado.
-- La **conciliación no adivina**: cruza por nombre normalizado y clasifica en única, ambigua y
-  sin coincidencia. No saca sufijos societarios ni busca parecidos — equiparar «Acme SA» con
-  «Acme» es el acierto que un día factura al cliente equivocado.
+- **La conciliación aparea por VARIAS claves** (`clavesDe`): nombre normalizado, nombre **sin
+  sufijo societario** y **texto entre paréntesis** (en Xubio suele ser el nombre comercial).
+  ⚠️ Esto REVISA una decisión anterior: la primera versión comparaba solo por nombre exacto
+  porque «equiparar Acme SA con Acme es el acierto que un día factura al cliente equivocado».
+  Ese argumento vale para APLICAR, no para SUGERIR — y las sugerencias nunca se aplican solas.
+  Medido contra los datos reales (56 nuestros, 114 en Xubio): exacto daba **3 de 56**, con las
+  dos transformaciones da **37**. No se hace apareo por «contiene» (mediría 43) porque ahí el
+  candidato ya no se verifica de un vistazo. Las ambiguas siempre quedan para una persona.
+- ⚠️ **Cada recurso de Xubio usa una CLAVE DE ID distinta y sin patrón** (`cliente_id`,
+  `productoid`, `centroDeCosto_id`, `puntoVentaId`, `listaPrecioID`, `provincia_id`,
+  `moneda_id`, `id`, `ID`): cada catálogo declara la suya en `CATALOGOS.idKey`. La
+  normalización a `{id, nombre}` vive en el BACKEND — estaba en el store del frontend con una
+  lista a mano, y las claves que faltaban daban `id = 0`, se filtraban, y **el selector salía
+  vacío sin ningún error**. Un detalle de Xubio se filtra en UN lugar: así la pantalla y el MCP
+  reciben lo mismo. Hay fallback (primera clave que termine en `id`) y el catálogo informa
+  `sinId` si algo no resolvió.
+- ⚠️ **Trampas de la API, encontradas con datos reales** (2026-12-09): `/v2/clienteBean`
+  envuelve el arreglo en **`registros`** (no `data`/`items`) junto a `paginado`; el helper no
+  conocía esa clave y su `return [cuerpo]` «amable» contaba **114 clientes como 1** — éxito,
+  número plausible, cero señal. Ahora `filas()` TIRA si no reconoce la forma. La paginación usa
+  `paginado.totalDeRegistros`. **`/vendedorBean` da 401 con un stack trace de Java**
+  (`FunctionalException`): no es auth —el mismo token anda en todo lo demás— sino un error de
+  Xubio con el código equivocado, y `vendedor` es OBLIGATORIO en el comprobante → **bloquea la
+  Fase 3**. `ProductoVentaBean` devuelve 50 sin paginar (verificado que es el total, partiendo
+  por alícuota) y su filtro `nombre` es por coincidencia EXACTA.
+- 🔴 **El punto de venta decide CON QUÉ ENDPOINT se crea la factura** (2026-12-10). Es la causa
+  REAL del 401 de la primera emisión: «Este recurso sólo admite la creación de facturas con
+  punto de venta editable-sugerido». Según la guía de Xubio, numeración **automática** →
+  `POST /facturar` (el número lo pone Xubio, **no se manda**); numeración **manual
+  (editable-sugerido)** → `POST /comprobanteVentaBean` (el número lo manda quien llama). Mandar
+  todo por el segundo —lo que hacía la primera versión— fallaba **justo en el punto de venta
+  electrónico**, que es el que emite las 53 de 53 facturas con CAE de la empresa. Hoy: SRL →
+  WEBSERVICES (automático, electrónico); Sucursal/MT Leo/MT Santi → manuales y **sin CAE**
+  (0 de 47 facturas reales lo tienen). ⚠️ El valor de `modoNumeracion` **no se adivina**: esta
+  cuenta lo trae como `"1"`/`"2"` y la guía lo muestra como `"automatico"`; se reconocen las dos
+  formas y **un valor desconocido NO se asume, bloquea** — equivocarse no da un error, da una
+  factura creada por el camino que no era. Lo único que la pieza `puntoVentaEmitible`
+  bloquea es un **modo que no se reconoce** (ahí no se sabe por dónde mandarla), y su mensaje NO
+  manda a «completar el mapeo»: el punto de venta está mapeado y el problema es cómo está
+  configurado en Xubio.
+- 🔴 **El número de comprobante: Xubio en un endpoint, NOSOTROS en el otro**
+  (`numeracion.service.js`). `/facturar` numera solo; `/comprobanteVentaBean` contesta **«Falta
+  indicar el número de comprobante»** (probado contra la empresa real). Y no se puede esquivar
+  cambiando la configuración: la ayuda de Xubio dice que **un punto de venta ya usado no se
+  puede editar** («deberás eliminar todos los comprobantes de venta previamente cargados»), y
+  esos tres tienen 47 facturas. Eso nos convierte en **la autoridad de numeración** de esas
+  series, que es una responsabilidad fiscal: la letra sale del historial del cliente en ESE
+  punto de venta y, si no tiene, de su categoría fiscal; el correlativo es el último de la serie
+  **+1**. ⚠️ **Nunca arranca una serie en 1** — un correlativo arrancado donde no correspondía
+  no se corrige con una nota de crédito — y **el lote no se frena por uno**: el que no se puede
+  numerar se saltea con su motivo. ⚠️ Que `GET /comprobanteVentaBean` devuelva **100 filas tope
+  y sin paginación** NO rompe esto: se verificó que el tope trae las MÁS RECIENTES (pidiendo el
+  año, seis meses o solo diciembre, los máximos de cada serie dan idéntico). ⚠️ **La letra está
+  MEDIDA, no deducida de la teoría**: contra las 100 facturas reales, `Consumidor Final → B` y
+  todo lo demás → `A` (incluido Monotributista, que en la teoría no daría A). Se prefiere
+  siempre el historial del cliente concreto por sobre la regla por categoría. Medido sobre los
+  30 abonos de numeración manual: 25 por historial, **0 ambiguos**, 5 por categoría. Verificado
+  de punta a punta sobre el padrón: 50 comprobantes, las 4 series continúan desde el último real
+  y salen **consecutivas y sin repetir**. Lo cubren M26.33 y M26.34. El número se muestra en la
+  vista previa **con el origen de la letra** («A» a secas no se puede auditar) y se recalcula al
+  emitir.
+- 🔴 **El CAE es un SEGUNDO llamado y sin él la factura no vale.** Lo que devuelve el alta
+  «impacta en tu contabilidad, pero todavía no tiene validez fiscal» (Xubio). Va
+  `POST /solicitarCAE` con `transaccionId` o `externalId`. Por eso el resultado distingue
+  `emitido` de **`emitido_sin_cae`**, que se cuenta APARTE en el resumen: sumarlo a «emitidos»
+  daría por cerrado algo que no lo está. Si el CAE falla, la fila queda con `nota` = «EMITIDA SIN
+  CAE: …» y **reintentar la emisión pide el CAE en vez de saltear el comprobante** — si no, la
+  única salida sería pedirlo a mano en Xubio y el módulo dejaría facturas a medio emitir.
+- 🔴 **Los importes los calcula XUBIO**: la línea manda `producto`, `cantidad` y `precio`, nada
+  más. Mandarle importe/IVA/total es pelearle el cálculo al que después emite el CAE, y si no
+  coinciden gana el suyo igual. Nuestros números siguen en la vista previa y la emisión
+  **compara** el `importetotal` que devuelve Xubio contra el nuestro: ése es ahora el control que
+  avisa, el mismo día, que la deducción del producto o del IVA está mal — sin él el error se
+  descubriría en el resumen de cuenta del cliente. ⚠️ Esto deja sin efecto dos conclusiones
+  anteriores sacadas de leer facturas reales: `montoExento` ya no se manda, y el IVA sigue
+  decidiendo QUÉ producto va (con IVA o «SIN IVA») pero el número lo calcula Xubio.
+- ⚠️ **Lo que la guía de Xubio cerró**: `externalId` **sí** es único del lado de ellos («si
+  mandás uno ya usado, el alta se rechaza») — era un «a probar, no a suponer», y nuestro índice
+  UNIQUE sigue siendo la primera barrera porque corta antes de salir a la red; el **rate limit**
+  es 50 llamados simultáneos por token, sin tope por minuto; y los campos obligatorios reales son
+  **5 + 3 por línea** (`cliente`, `puntoVenta`, `tipo`, `fecha`, `condicionDePago` + `fechaVto`
+  si no es contado · `producto`, `cantidad`, `precio`), no los «25 + 10» del swagger.
+- ⚠️ **Los catálogos se cachean 60 s, y el motivo fuerte es CONSISTENCIA.** Una sola emisión
+  traía el catálogo de productos DOS veces —el portón y el armado—, así que tocar un producto en
+  Xubio entre las dos hacía que se validara una cosa y se emitiera otra. De paso, `/xubio/mapeo`
+  pasó de **15,7 s a 0,23 s** (trae los 8 catálogos en serie), que era lo que hacía fallar M26.18
+  de forma intermitente con un «Request context disposed» que no se parece a la causa. Se vacía
+  al cambiar o borrar las credenciales, porque ahí cambia la EMPRESA.
+- 🔴 **El 401 al emitir era `"vendedor": null`** (2026-12-10). El primer intento real devolvió
+  401 en `POST /comprobanteVentaBean` con todos los ids verificados contra los catálogos y **sin
+  crear nada**. Lo destrabó mirar el **DETALLE** de un comprobante real
+  (`GET /comprobanteVentaBean/{transaccionid}`) y no el listado, que es una proyección y esconde
+  la mitad de los campos: en el detalle, un comprobante real **no trae la clave `vendedor` en
+  absoluto** — y el único recurso de toda la API que responde 401 es justamente `/vendedorBean`
+  (con un stack trace de Java: un error funcional disfrazado de auth). La corrección es general
+  y es la higiene correcta: a una API que modela entidades se le **omite** lo que no se tiene,
+  no se le manda un hueco (`sinNulos()` en `armado.service.js`, comprobante y líneas). Lo cubre
+  M26.30. ⚠️ Esto REVISA una conclusión anterior: se había razonado que `vendedor` no podía ser
+  obligatorio «porque el comprobante real no lo trae ni como clave», mirando el LISTADO. El dato
+  es correcto pero el razonamiento era frágil — el listado tampoco trae
+  `transaccionProductoItems` ni `cbuinformada`, que sí van en el POST. **«No viene en el GET» no
+  prueba «no va en el POST».**
+- 🔴 **El status HTTP de Xubio MIENTE y el motivo vive en `description`** (2026-12-10). Medido
+  contra `GET /vendedorBean`, que responde **401** con
+  `{error: "No se pudo completar la operación. - FunctionalException", description: "El nombre o
+  apellido no fue encontrado.", codeResponse: "400", stackTrace: […]}`. Tres cosas, ninguna
+  obvia: **(1)** ese 401 NO es de autenticación —el mismo token anda en todo lo demás— sino un
+  error funcional con el código equivocado, y el código real viene en **`codeResponse`**, que es
+  el que ahora usa `ejecutar()` para el `statusCode` (hacer pasar por «revisá las credenciales»
+  un dato mal mandado manda a buscar donde no es); **(2)** el motivo está en **`description`**,
+  que no es ninguna de las claves habituales —`message` viene en null y `error` trae solo el
+  nombre de la excepción—; **(3)** el **`stackTrace` hay que TIRARLO**, porque en la
+  serialización de Java los frames van ANTES que `message` y cualquier recorte por largo se come
+  justo lo que explica el fallo (se conserva el PRIMER frame, que dice en qué método de Xubio
+  explotó). El 401 de `POST /comprobanteVentaBean` es de esta misma familia.
+- ⚠️ **Un error de Xubio sin su cuerpo es indiagnosticable**: el manejo de errores buscaba
+  `error_description`/`message`/`_crudo` y si no estaba ninguna se quedaba con `null`, así que
+  el fallo de arriba quedó registrado como «Xubio respondió 401» y nada más. `detalleDeError()`
+  ya **nunca descarta un cuerpo** (si no reconoce la forma guarda el JSON entero recortado), y
+  el detalle viaja al `motivo` que muestra la pantalla, que es donde se lee.
+- ⚠️ **Un id de Xubio puede ser NEGATIVO** (2026-12-10): sus registros de sistema los usan, y
+  no es un caso de borde — el **«Depósito Universal» es el `-2`** y es el ÚNICO depósito que
+  tiene la empresa (la moneda «Pesos Argentinos» también es -2). Los validators pedían
+  `isInt({ min: 1 })`, el reflejo de «un id es un entero positivo», así que el único valor
+  válido del campo era inválido y la configuración global **no se podía guardar**. El síntoma
+  era elegir el depósito correcto y recibir un 422 — el selector SÍ lo mostraba, porque la
+  normalización descarta con `if (!id)` y `-2` es truthy. La regla correcta es **entero
+  distinto de cero** (`esIdXubio`), y el 0 se rechaza porque es lo que queda cuando no se pudo
+  resolver la clave de id de una fila: un 0 no es un id, es un parseo fallido. Se aplicó también
+  a los cuatro campos del mapeo: hoy ninguno de esos catálogos tiene ids negativos, pero el de
+  depósitos tampoco parecía tenerlos hasta que se miró. Lo cubre M26.29.
 - Los catálogos se recorren **en serie**: Xubio no documenta rate limit.
-- Tests **M26** (no tocan la API de Xubio: sin sandbox, y una suite que depende de un tercero
-  falla por motivos que no son el código).
+- ✅ **FASE 2 (2026-12-09): armar el comprobante sin emitirlo.** `POST /xubio/preview-emision`
+  + `views/xubio/EmisionPage.vue` (**Administración → Emisión en Xubio**). Devuelve el payload
+  exacto campo por campo y **no escribe en Xubio ni acá**. Pasa primero por
+  `exigirMapeoCompleto` (409): una vista previa de algo que no se puede emitir invita a revisar
+  números que nunca van a salir y, peor, a creer que están bien. La pantalla muestra el **JSON
+  completo** y no un resumen, porque ésta es la única instancia donde el error sale gratis.
+  ⚠️ **`abonoIds` es obligatorio** (al revés que en `/validar-emision`): armar los comprobantes
+  de «todo lo activo» sin que nadie lo pida es el descuido que termina en una emisión masiva por
+  accidente (M26.22).
+  ⚠️ Todo el payload se verificó contra comprobantes REALES (`A-00002-00001360` con IVA y
+  `A-00011-00000305` sin IVA), no contra el swagger. De ahí salieron dos cosas que no se
+  deducen: **`montoExento` va en 0 incluso en las líneas exentas** (el nombre invita a poner el
+  importe, y eso habría roto el total de casi la mitad de los comprobantes) y **el IVA sale de
+  la `tasaIva` DEL PRODUCTO** — hardcodear 21 % le habría cobrado IVA a las exentas, y
+  `Iva Exento` ni siquiera trae la clave `porcentaje`, así que se cae a 0 explícitamente en vez
+  de dar `NaN`. `numeroDocumento` va VACÍO: lo asigna Xubio con el talonario del punto de venta.
+  ⚠️ **La protección contra duplicados es NUESTRA**: cada comprobante lleva un `externalId`
+  determinista `SI-<añomes>-C<cliente>-F<forma>`, porque `GET /comprobanteVentaBean` solo filtra
+  por fechas y no se le puede preguntar «¿ya emití esto?».
+  ⚠️ `precioEnPesos` entra por **import diferido** del módulo abonos (estático sería un ciclo),
+  igual que en `formas-facturacion`: copiar la fórmula daría dos totales distintos para la misma
+  empresa en dos pantallas.
+  ⚠️ **Bug de pantalla que solo se ve en un navegador**: `onIonViewWillEnter` corre ANTES de que
+  el store `me` resuelva `GET /me`, así que gatear el fetch con `me.can(...)` y salir temprano
+  hacía que la lista de abonos no se pidiera nunca — pantalla vacía y **sin ningún error**, como
+  si no hubiera abonos activos. Hay que esperar a `me.loaded`. No lo agarra `vue-tsc` ni un test
+  de API; lo cubre **M26.U2**.
+- ✅ **FASE 3 (2026-12-10): emitir de verdad.** `POST /xubio/emitir` + el botón al pie de la
+  misma pantalla, migración `0023`, modelo `XubioComprobante`, `emision.service.js`.
+  🔴 **La escritura está encerrada en UNA función.** `llamar()` sigue rechazando por guard todo
+  lo que no sea GET y apareció `escribir()`, que acepta **solo POST y solo contra una lista
+  blanca de paths** (`/comprobanteVentaBean`). Un PUT o un DELETE modifican o borran algo que ya
+  existe y nada acá tiene por qué hacer eso. Lo que impide un accidente es que no haya camino.
+  🔴 **La protección contra duplicados es un índice UNIQUE, no un `if`**: la fila de
+  `xubio_comprobantes` se reserva con su `externalId` **ANTES** del POST, así que un segundo
+  intento del mismo cliente+forma+período choca contra la base y **nunca llega al ERP**. Vive en
+  el motor porque dos personas apretando el botón a la vez pasan los dos `if`. ⚠️ Tiene que ser
+  NUESTRA: a Xubio no se le puede preguntar si ya emitimos algo (`GET /comprobanteVentaBean`
+  solo filtra por fechas).
+  ⚠️ **Tres estados, y el tercero es el que importa**: `emitido`; `error` cuando Xubio contestó
+  un error (entonces NO creó nada y reintentar es seguro); y **`enviando` cuando Xubio NO
+  contestó** (timeout, conexión cortada) — ahí el pedido pudo haberse procesado igual y **no se
+  sabe**. Para el código son el mismo fallo; para el negocio son opuestos, y tratarlos igual
+  duplica la factura. Nunca se reintenta solo: la pantalla dice «sin confirmar» y lo destraba
+  una persona con `PATCH /xubio/emisiones/:id/resolver`, que exige decir qué pasó **y una nota**,
+  y deja `resueltoAMano` (un comprobante que alguien dio por bueno a ojo no se puede leer igual
+  que uno que el sistema confirmó). Sin ese endpoint, una emisión interrumpida bloquearía a ese
+  cliente y ese mes para siempre. Por la misma razón `escribir()` **no reintenta cuando el token
+  vence**, aunque `llamar()` sí: en una lectura reintentar es gratis, en una escritura es
+  duplicar.
+  🔴 **Emitir TAMBIÉN registra la facturación interna** (`facturaciones.xubioComprobanteId`).
+  Cada `Facturacion` es por diseño «lo que el ERP sabe» y sobre eso se calcula
+  `GET /abonos/cambios`: emitir sin registrar dejaría dos verdades sobre el mismo mes y ese
+  parte empezaría a mostrar como «nuevo» todo lo ya facturado. Se registra DESPUÉS y de forma
+  **NO FATAL** — si falla, la emisión ya ocurrió y decir que falló sería mentir sobre lo más
+  importante que pasó. ⚠️ A `aplicarFacturacion` se le pasa un **operationId NUEVO**, no el de
+  la corrida: su idempotencia corta por operationId, y reusarlo haría que un reintento con la
+  misma etiqueta devolviera temprano dejando sin registrar justo el abono que ahora sí se
+  emitió. No hace falta esa red: ya rechequea dentro de la transacción, con lock.
+  **Capability propia `xubio:emitir`**, que NO se otorga sola (al desplegar solo la tiene el
+  comodín `*`): mismo criterio que separa `servidores:deploy-config` de `deploy-ejecutar`. El
+  historial va con `xubio:read` —mirar qué se emitió es parte de preparar el mes siguiente—;
+  resolver una trabada decide el desenlace de un acto fiscal y por eso es `xubio:emitir`.
+  ⚠️ **En la pantalla, `previewVigente`**: compara el CONJUNTO de abonos de la vista previa
+  contra la selección actual (y el período), no la cantidad — destildar uno y tildar otro deja
+  el mismo número y un lote distinto. Sin eso se podía previsualizar un abono, tildar otros
+  cinco y emitir seis comprobantes que nadie miró. El modal de confirmación **nombra a los
+  clientes**: «4 comprobantes» no alcanza para darse cuenta de que uno no iba. Lo cubre M26.U3.
+  `payload` y `respuesta` se guardan ENTEROS (reconstruir después qué se mandó es imposible: el
+  abono, el dólar y el catálogo ya se movieron) y la tabla va `paranoid: false` contra la
+  convención: es bitácora de actos irreversibles, y un soft-delete escondería un comprobante que
+  en Xubio sigue existiendo además de dejar ocupado el `externalId`.
+  ⚠️ **Emitir y resolver NO están en el MCP, a propósito** (`EXCLUIDAS` del auditor): la
+  decisión se toma mirando cientos de líneas de JSON, que es una pantalla y no un cuadro de
+  confirmación; y resolver se hace **abriendo Xubio y mirando**, que ni el modelo ni el MCP
+  pueden hacer.
+- Tests **M26** (34 de API + 3 de UI; no tocan la API de Xubio: sin sandbox, y una suite que
+  depende de un tercero falla por motivos que no son el código).
+  ⚠️⚠️ **Ningún test puede llamar a `POST /xubio/emitir` con un payload que pueda ser válido**:
+  `adminApi` tiene el comodín `*` y emitiría facturas REALES a clientes reales en cada corrida,
+  y eso no se arregla con un `afterEach`. Solo se prueba lo que rechazan el validator (422) y la
+  capability (403). El camino feliz se verificó aparte, con la API de Xubio reemplazada por un
+  **stub local que reenvía los GET e intercepta el POST**: así se comprobaron los seis caminos
+  (agrupado y facturado · segunda corrida omitida sin que el POST saliera · rechazo → `error` ·
+  reintento → `emitido` · sin respuesta → `enviando` · reintento de un `enviando` negado).
 
 ## Pantalla «Análisis de tareas» (2026-08-25)
 

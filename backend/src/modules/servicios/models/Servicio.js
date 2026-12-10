@@ -14,7 +14,10 @@ export const defineServicioModel = (db) => {
         descripcion: { type: DataTypes.STRING(255), allowNull: true },
         // Área a la que suma la facturación de este servicio (null = "Sin área").
         areaId: { type: DataTypes.INTEGER, allowNull: true },
-        activo: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: true }
+        activo: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: true },
+        // Mapeo con el ERP: id del PRODUCTO DE VENTA equivalente en Xubio. Una línea de la
+        // factura es un servicio, así que sin esto no hay comprobante posible.
+        xubioProductoId: { type: DataTypes.INTEGER, allowNull: true }
     }, {
         timestamps: true,
         paranoid: true,

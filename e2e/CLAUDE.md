@@ -56,6 +56,25 @@ Cada test tiene un ID (`M5.2`, `M17.1`, ...) usado en su título.
 | `expectPagination(meta)` | `response.ts` | Valida `meta` de paginación (totalItems, totalPages, ...) |
 | `expectAuthResponse(data)` | `response.ts` | Valida `accessToken` + `refreshToken` |
 | `hardDeleteByPath(path)` | `hardCleanup.ts` | Hard-delete por SQL (best-effort): `areas/:id`, `empleados/:id`, `users/:id`, `users/roles/:id`, ... |
+
+> ⚠️ **`hardDeleteByPath` mapea el path a un NOMBRE DE TABLA a mano** (`catalogTables`), y es
+> best-effort: ante cualquier error no dice nada para no romper la suite. Un nombre de tabla
+> equivocado por lo tanto **deja de limpiar en silencio**. Pasó con `formas-facturacion`, que
+> apuntaba a `formas_facturacion` cuando Sequelize la llama `formas_facturacionS`: se
+> acumularon **232 formas de prueba** hasta que aparecieron en la pantalla de mapeo de Xubio.
+> Desde 2026-12-09 un `ER_NO_SUCH_TABLE` se avisa por consola — el resto sigue siendo
+> silencioso a propósito (no tener credenciales de BD es una condición esperada).
+> **Al agregar una entrada al mapa, verificá el nombre real contra el schema.**
+> ⚠️⚠️ **La suite NO puede llamar a `POST /xubio/emitir` con un payload que pueda llegar a ser
+> válido.** El fixture `adminApi` tiene el comodín `*`, así que una llamada bien formada le
+> emitiría facturas REALES a clientes reales cada vez que alguien corre los tests — y eso no se
+> arregla con un `afterEach`: un comprobante fiscal no se borra, se corrige con una nota de
+> crédito. En M26 solo se prueba lo que el validator rechaza antes del service (422) y lo que la
+> capability rechaza antes del validator (403). Lo mismo vale para
+> `PATCH /xubio/emisiones/:id/resolver`. El camino feliz se verificó aparte, con la API de Xubio
+> reemplazada por un stub local que reenvía los GET e intercepta el POST (ver
+> `docs/modules/xubio.md`).
+
 | `makeNombre` / `makeUser` / `makeRole` | `constants.ts` | Factories de test data |
 | `SEL.{area}.{elemento}` | `selectors.ts` | Selectores accesibles del shell |
 

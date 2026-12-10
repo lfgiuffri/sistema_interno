@@ -46,7 +46,11 @@ export const defineClienteModel = (db) => {
         ])),
         // En el sistema legado esta columna existía pero no se usaba; acá se implementa
         // (toggle + filtro) para unificar con el resto de los catálogos (PRD §6.1).
-        activo: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: true }
+        activo: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: true },
+        // Mapeo con el ERP: id de este cliente en Xubio. Lo escribe solo la pantalla de
+        // Xubio (los validators del ABM de clientes no lo declaran, así que `matchedData`
+        // lo filtra): el vínculo con el ERP no se toca editando una ficha.
+        xubioClienteId: { type: DataTypes.INTEGER, allowNull: true }
     }, {
         timestamps: true,
         paranoid: true,

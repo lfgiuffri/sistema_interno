@@ -90,6 +90,8 @@ const routes: RouteRecordRaw[] = [
       { path: 'formas-facturacion', name: 'FormasFacturacion', component: () => import('@/views/catalogos/FormasFacturacionPage.vue'), meta: { module: 'formas-facturacion' } },
       { path: 'usuarios', name: 'Usuarios', component: () => import('@/views/UsersPage.vue'), meta: { module: 'usuarios' } },
       { path: 'roles', name: 'Roles', component: () => import('@/views/RolesPage.vue'), meta: { module: 'roles' } },
+      { path: 'xubio', name: 'Xubio', component: () => import('@/views/xubio/XubioPage.vue'), meta: { module: 'xubio' } },
+      { path: 'xubio/emision', name: 'XubioEmision', component: () => import('@/views/xubio/EmisionPage.vue'), meta: { module: 'xubio' } },
       { path: 'configuracion', name: 'Configuracion', component: () => import('@/views/dashboard/settings/SettingsLayout.vue') },
     ],
   },

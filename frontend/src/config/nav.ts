@@ -122,6 +122,8 @@ export const NAV: NavGroup[] = [
       { label: 'Espacios de docs', path: '/documentacion/espacios', icon: libraryOutline, module: 'doc-espacios' },
       { label: 'Usuarios', path: '/usuarios', icon: peopleOutline, module: 'usuarios' },
       { label: 'Roles', path: '/roles', icon: shieldCheckmarkOutline, module: 'roles' },
+      { label: 'Xubio (ERP)', path: '/xubio', icon: cardOutline, module: 'xubio', cap: 'xubio:read' },
+      { label: 'Emisión en Xubio', path: '/xubio/emision', icon: receiptOutline, module: 'xubio', cap: 'xubio:read' },
       { label: 'Configuración', path: '/configuracion', icon: settingsOutline, module: null },
     ],
   },

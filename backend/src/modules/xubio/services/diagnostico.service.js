@@ -14,30 +14,19 @@
 import { vaultList } from '../../../kernel/index.js';
 import { baseApi, llamar, obtenerToken, SECRETO_CLIENT_ID, SECRETO_SECRET_ID } from './api.service.js';
 import { CATALOGOS, conciliarClientes, conciliarServicios, traerCatalogo } from './catalogos.service.js';
+import { validarEmision } from './validacion.service.js';
 
 /**
- * Qué datos obligatorios del comprobante todavía no tienen de dónde salir.
+ * Campos que el swagger de Xubio marca OBLIGATORIOS pero no documenta.
  *
- * Es una lista EXPLÍCITA y escrita a mano contra el swagger, no derivada: el día que Xubio
- * agregue un campo obligatorio, esto no se va a enterar solo. Pero una lista que dice la
- * verdad hoy vale más que una derivación que nadie revisa.
+ * No se puede deducir qué valor espera: hay que resolverlos contra la API antes de la primera
+ * emisión real, y Xubio NO tiene ambiente de pruebas. Se listan para que aparezcan en la
+ * pantalla en vez de descubrirse el día de la primera factura.
  */
-export const PENDIENTES_PARA_FACTURAR = [
-    { campo: 'puntoVenta', donde: 'comprobante', viveEn: 'forma de facturación', estado: 'sin mapear' },
-    { campo: 'condicionDePago', donde: 'comprobante', viveEn: 'forma de facturación', estado: 'sin mapear' },
-    { campo: 'centroDeCosto', donde: 'cada línea', viveEn: 'servicio o área (a definir)', estado: 'sin mapear' },
-    { campo: 'cliente', donde: 'comprobante', viveEn: 'mapeo cliente → Xubio', estado: 'sin mapear' },
-    { campo: 'producto', donde: 'cada línea', viveEn: 'mapeo servicio → producto de Xubio', estado: 'sin mapear' },
-    { campo: 'listaDePrecio', donde: 'comprobante', viveEn: 'configuración global', estado: 'sin mapear' },
-    { campo: 'vendedor', donde: 'comprobante', viveEn: 'configuración global', estado: 'sin mapear' },
-    { campo: 'deposito', donde: 'comprobante', viveEn: 'configuración global', estado: 'sin mapear' },
-    { campo: 'provincia', donde: 'comprobante', viveEn: 'configuración global o del cliente', estado: 'sin mapear' },
-    { campo: 'iva', donde: 'cada línea', viveEn: 'tasa del producto en Xubio', estado: 'sin mapear' },
-    // Estos tres el swagger los marca obligatorios pero no los documenta. No se puede
-    // deducir qué valor espera: hay que probarlo contra la API antes de la primera emisión.
-    { campo: 'numeroDocumento', donde: 'comprobante', viveEn: '¿lo asigna Xubio?', estado: 'a probar' },
-    { campo: 'cantComprobantesEmitidos', donde: 'comprobante', viveEn: 'sin documentar', estado: 'a probar' },
-    { campo: 'mailEstado', donde: 'comprobante', viveEn: 'sin documentar', estado: 'a probar' }
+export const CAMPOS_A_PROBAR = [
+    { campo: 'numeroDocumento', duda: '¿lo asigna Xubio o hay que darlo?' },
+    { campo: 'cantComprobantesEmitidos', duda: 'sin documentar' },
+    { campo: 'mailEstado', duda: 'sin documentar' }
 ];
 
 /**
@@ -49,7 +38,14 @@ export const estado = async (models) => {
     const secretos = await vaultList(models).catch(() => []);
     const tieneCredenciales = secretos.includes(SECRETO_CLIENT_ID) && secretos.includes(SECRETO_SECRET_ID);
 
-    const base = { api: baseApi(), credencialesCargadas: tieneCredenciales, modo: 'solo lectura (fase 0)' };
+    // ⚠️ El modo tiene que decir la verdad: desde la fase 3 el módulo ESCRIBE (emite
+    // comprobantes). Que la pantalla siguiera diciendo «solo lectura» sería la clase de dato
+    // tranquilizador que hace que alguien apriete un botón sin leerlo.
+    const base = {
+        api: baseApi(),
+        credencialesCargadas: tieneCredenciales,
+        modo: 'lectura + emisión de comprobantes (xubio:emitir)'
+    };
     if (!tieneCredenciales) {
         return { ...base, conectado: false, motivo: 'Faltan las credenciales. Se generan en Xubio, en «API de Xubio».' };
     }
@@ -100,16 +96,31 @@ export const resumenCatalogos = async (models) => {
  * @returns {Promise<object>} Informe de preparación.
  */
 export const preparacion = async (models) => {
-    const [clientes, servicios] = await Promise.all([
-        conciliarClientes(models),
-        conciliarServicios(models)
-    ]);
+    // La preparación y el portón de la emisión son LA MISMA función. Si fueran dos, la
+    // pantalla podría decir «listo» mientras la emisión rechaza — y la primera vez que eso
+    // pase nadie va a saber a cuál creerle.
+    const validacion = await validarEmision(models, null);
+
+    let sugerencias = null;
+    let avisoSugerencias = null;
+    try {
+        const [clientes, servicios] = await Promise.all([conciliarClientes(models), conciliarServicios(models)]);
+        sugerencias = { clientes: clientes.resumen, servicios: servicios.resumen };
+    } catch (e) {
+        avisoSugerencias = `No se pudieron calcular las sugerencias por nombre: ${e.message}`;
+    }
+
     return {
-        clientes: clientes.resumen,
-        servicios: servicios.resumen,
-        camposPendientes: PENDIENTES_PARA_FACTURAR,
-        nota: 'Fase 0: solo lectura. Ningún dato se escribe en Xubio. Los campos "a probar" son '
-            + 'obligatorios según el swagger pero no están documentados: hay que resolverlos contra '
-            + 'la API antes de la primera emisión real, y Xubio NO tiene ambiente de pruebas.'
+        ...validacion,
+        // Alias histórico: la pantalla lo lee así desde la fase 0.
+        listoParaEmitir: validacion.puedeEmitir,
+        faltan: validacion.bloqueantes.map(b => b.pieza),
+        sugerencias,
+        ...(avisoSugerencias ? { avisoSugerencias } : {}),
+        camposAProbar: CAMPOS_A_PROBAR,
+        nota: 'Si falta mapear algo BLOQUEANTE no se puede facturar: un comprobante con un dato '
+            + 'mal no se corrige editándolo, hay que hacer una nota de crédito. Las ADVERTENCIAS '
+            + 'son campos que el swagger de Xubio pide pero que no está verificado que su API '
+            + 'exija — se resuelve con una factura de prueba, no discutiendo el swagger.'
     };
 };
