@@ -1,7 +1,7 @@
 import { Op } from 'sequelize';
 import { getIP } from './getIp.js';
 import { getFormattedTimestamp } from './timestamp.js';
-import { redactarHeaders, redactarBody } from './redaccion.js';
+import { redactarHeaders, redactarBody, redactarUrl } from './redaccion.js';
 
 /**
  * Sistema de gestión de respuestas con notificaciones integradas
@@ -246,7 +246,9 @@ const saveErrorLog = async (response, req, originalData = null) => {
         const errorLog = await req.models.ErrorLog.create({
             ip: clientIP,
             method: req.method,
-            url: clip(req.originalUrl || req.url, 2000),
+            // Igual que en actionTracking: un token que viaja por el path (el conector
+            // remoto del MCP) no puede terminar escrito en la tabla de errores.
+            url: clip(redactarUrl(req.originalUrl || req.url), 2000),
             header: clip(JSON.stringify(sanitizeHeaders(req.headers))),
             // El body también se tacha: un 500 en /auth/signin guardaba la contraseña en claro.
             body: clip(JSON.stringify(redactarBody(req.body))),

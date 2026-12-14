@@ -499,3 +499,105 @@ garantizaba que una quedara distinta de las otras. ⚠️ No todas tienen `GET /
 Claude Code las carga de forma **diferida** —las busca cuando las necesita— así que el número
 pesa mucho menos de lo que parecía cuando el catálogo tenía 125. Para clientes que no lo hagan,
 o simplemente para enfocar, está `SI_MCP_GRUPOS`.
+
+## Conector REMOTO para Claude Duet (solo lectura)
+
+> Agregado el 2026-12-14. **No reemplaza al MCP local**: lo complementa, y hace mucho menos.
+
+### Por qué existe, si el stdio era una decisión
+
+El MCP corre en la máquina de cada persona y eso no cambió: no agrega superficie pública y las
+credenciales no salen de ahí. **Claude Duet corre en la nube** —tiene su propia computadora y
+su propio navegador allá— así que un proceso local le resulta inalcanzable. La única forma de
+que vea estas herramientas es una URL. Esto es esa excepción, y está acotada a propósito.
+
+| | MCP local (stdio) | Conector remoto |
+|---|---|---|
+| Dónde corre | la computadora de cada uno | el servidor de la app |
+| Clientes | Claude Code, Claude Desktop | Claude Duet, o cualquier cliente de conectores |
+| Herramientas | **232** (lee y escribe) | **las de lectura** del rol de quien lo creó |
+| Operaciones peligrosas | sí, con confirmación humana | **ninguna** |
+| Credencial | refresh token en `~/.config`, rota sola | token personal en la URL del conector |
+
+### Solo lectura, garantizado por TRES puertas
+
+No alcanza con filtrar por la etiqueta `escribe` del catálogo: ese catálogo es data escrita a
+mano, y una entrada mal marcada publicaría una herramienta que borra. Entonces:
+
+1. **El filtro del catálogo** descarta `escribe`, `peligrosa` y `soloContexto`.
+2. **El verbo**: `ejecutar()` arma el pedido con `method: 'GET'` **literal**. Una entrada mal
+   marcada como de lectura pero con `metodo: 'DELETE'` no tiene por dónde salir.
+3. **El backend**: la llamada pasa por `requireCapability` como cualquier otra.
+
+Es el mismo criterio que la puerta de escritura de Xubio: lo que impide un accidente es que no
+haya camino, no que esté documentado que no lo hay. Lo prueba **M27.3**, que nombra
+`clientes_crear` a mano —una herramienta que ni siquiera está publicada— y verifica que el
+cliente no se crea.
+
+### El catálogo NO se duplica
+
+Se importa del paquete `mcp/`, que es su única fuente y la que audita `npm run auditar`. Con
+una copia en el backend, agregar una herramienta allá dejaría el conector desactualizado en
+silencio, que es exactamente el problema que el auditor existe para evitar. El paquete se
+ubica con `ubicarPaquete()`, igual que para servir el `.tgz`; si no está, el endpoint contesta
+503 diciéndolo en vez de publicar una lista vacía.
+
+⚠️ Se importan **solo** `catalogo/` y `permisos.js`, que son data y lógica pura. `config.js`
+del paquete carga su propio `.env` y sale con `process.exit` si Node es viejo: importarlo desde
+el backend sería meterle a ese proceso la configuración de otro.
+
+### Un token POR PERSONA, hasheado, revocable
+
+Tabla `mcp_tokens` (migración `0025`). La propiedad central del MCP es que **actúa como una
+persona**: un token compartido rompería las dos cosas que se derivan de eso —que cada quien vea
+solo lo que su rol permite, y que lo consultado tenga dueño—. Por eso la fila cuelga de
+`userId`, el filtro de capabilities es el del dueño, y revocar uno no afecta a los demás.
+
+- Se guarda **sha256**; el valor en claro se muestra **una sola vez**. Mismo trato que los
+  tokens del agente de monitoreo.
+- El usuario se **relee en cada pedido**: una baja o un cambio de rol vale al instante, no
+  cuando al conector se le ocurra reconectar (**M27.5**).
+- **Tope de 5 activos por persona**: una lista de credenciales de larga vida que crece sola es
+  una lista que nadie revisa (**M27.9**).
+- Se administran desde **Configuración → Conector de Claude**, sin capability: el alcance es
+  duro por `userId`, como `/me`. Pedir una obligaría a repartir un permiso nuevo para que cada
+  uno pueda conectar su propio Claude (**M27.6**).
+
+### ⚠️ El token viaja en la URL
+
+No es lo ideal, y no es por comodidad: un conector de Claude acepta servidores **sin auth o con
+OAuth**, no headers a medida. Entonces el token va en el path (`/mcp/remoto/<token>`).
+
+Lo que se hace al respecto:
+
+- **`redactarUrl()`** lo tacha antes de que `actionTracking` y `errorLogs` lo persistan. Es la
+  misma fuga que ya costó 38.553 filas con el `x-access-token` en claro, con la credencial en
+  otro lugar; ahora la redacción es **por patrón** (cualquier hexadecimal de 32+ en una URL) y
+  no por ruta, así que el próximo endpoint que reciba un secreto por URL ya está cubierto. Lo
+  prueba **M27.8**, que busca el token en la base y falla si aparece.
+- **Al desplegar**: conviene que nginx NO loguee el path de `/api/mcp/remoto/`.
+- Es por persona y revocable de a uno, así que el radio de un token filtrado es «lo que esa
+  persona puede leer», y se corta en un clic.
+
+### Sin estado
+
+`sessionIdGenerator: undefined`: cada pedido arma su servidor y su transporte y los cierra al
+terminar. Para un conector de lectura no hay nada que recordar entre llamadas, y sin sesiones
+no hay nada que expirar, limpiar ni filtrar entre usuarios — dos personas distintas no pueden
+compartir estado porque no hay estado. El `GET` y el `DELETE` del protocolo contestan 405.
+
+### Lo que NO está en el auditor de cobertura
+
+`npm run auditar` cruza las rutas **con capability** de los módulos de negocio. Las de
+`services/mcp/` quedan afuera por construcción, y está bien que así sea: administrar los
+conectores es personal (sin capability) y el endpoint del conector **nunca** debería ser una
+herramienta MCP — sería darle al modelo la capacidad de acuñarse credenciales.
+
+### Cómo se conecta
+
+1. Configuración → **Conector de Claude** → Crear conector.
+2. Copiar la URL (se muestra una sola vez).
+3. En Claude Duet: Ajustes → Conectores → agregar uno nuevo con esa URL.
+
+⚠️ `PUBLIC_API_URL` tiene que estar seteada en el backend: de ahí sale la URL que se le entrega
+a la persona. Sin eso arma una de `localhost`, que desde la nube no resuelve.

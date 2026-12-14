@@ -100,6 +100,12 @@ export const buildOpenApiSpec = () => ({
         '/xubio/preparacion': { get: op('Qué falta para poder emitir: cuántos clientes, servicios, áreas y formas están mapeados y cuántos no, más los campos obligatorios que Xubio no documenta. Los conteos son datos NUESTROS y salen aunque Xubio esté caído; solo las sugerencias por nombre degradan (xubio:read)', 'Xubio', auth) },
         '/mcp/instalar.sh': { get: op('Instalador del cliente MCP, en bash. PÚBLICO: quien lo corre todavía no tiene token y el script es el que se lo va a pedir. Se le inyecta la URL de la API al servirlo', 'MCP') },
         '/mcp/version': { get: op('Versión, tamaño y sha256 del paquete del cliente MCP. Público: lo usa el instalador para verificar la descarga', 'MCP') },
+        '/mcp/conector': {
+            get: op('Mis conectores remotos de Claude (sesión, SIN capability: el alcance es duro por userId, como /me). No devuelve el token: vive hasheado y se muestra una sola vez al crearlo', 'MCP', auth),
+            post: op('Crea un conector remoto y devuelve la URL COMPLETA una sola vez. Es de SOLO LECTURA y ve lo que el rol del dueño permite. Tope de 5 activos por persona', 'MCP', auth)
+        },
+        '/mcp/conector/{id}': { delete: op('Revoca un conector MÍO. Vale al instante: el token se valida contra la base en cada pedido. Un id ajeno da 404, no 403', 'MCP', auth) },
+        '/mcp/remoto/{token}': { post: op('El endpoint que habla MCP (Streamable HTTP, sin estado) para Claude Duet, que corre en la nube y no puede alcanzar un proceso local. ⚠️ SOLO LECTURA, garantizado por tres puertas: el filtro del catálogo, el verbo GET literal y requireCapability. Se autentica con el token del conector en la URL —un conector de Claude no admite headers a medida— y por eso `redactarUrl` lo tacha antes de persistirlo. Público en el sentido de que no pasa por verifyAccessToken, igual que /agente y /portal', 'MCP') },
         '/mcp/paquete.tgz': { get: op('El cliente MCP empaquetado (.tgz con prefijo `package/`). Requiere SESIÓN pero ninguna capability: es una herramienta de trabajo, como /me. No es público porque el catálogo describe en detalle cómo opera la empresa', 'MCP', auth) },
         '/users': {
             get: op('Listar usuarios (paginado, búsqueda)', 'Usuarios', auth),

@@ -1355,6 +1355,38 @@ Claude. Doc completa en `docs/mcp.md`.
   ⚠️ **`process.loadEnvFile` existe desde Node 20.12**, no desde la 20.0: en una anterior el
   `.env` se ignoraría EN SILENCIO y el MCP apuntaría a `localhost:3010` con el archivo bien
   puesto al lado. `config.js` corta con un mensaje explícito si la función no existe.
+- 🔴 **Conector REMOTO de solo lectura para Claude Duet** (2026-12-14, migración `0025`,
+  `services/mcp/remoto.*`). **No reemplaza al MCP local**: Duet corre en la NUBE —tiene su
+  propia computadora allá— así que no puede alcanzar un proceso stdio, y la única forma de que
+  vea las herramientas es una URL. El stdio sigue siendo lo normal y lo único que escribe.
+  🔴 **Solo lectura por TRES puertas independientes**, porque filtrar por la etiqueta `escribe`
+  del catálogo no alcanza —es data escrita a mano y una entrada mal marcada publicaría algo que
+  borra—: **(1)** el filtro descarta `escribe`/`peligrosa`/`soloContexto`; **(2)** `ejecutar()`
+  arma el pedido con `method: 'GET'` **literal**, así que una entrada mal marcada no tiene por
+  dónde salir; **(3)** la llamada pasa por `requireCapability` igual que cualquier otra. Mismo
+  criterio que la puerta de escritura de Xubio. Lo prueba M27.3 nombrando `clientes_crear` a
+  mano —que ni siquiera está publicada— y verificando que no se crea nada.
+  **El catálogo NO se duplica**: se importa del paquete `mcp/` con `ubicarPaquete()`, que es su
+  única fuente y la que audita `npm run auditar`. Con una copia en el backend, agregar una
+  herramienta allá dejaría el conector desactualizado en silencio. ⚠️ Se importan SOLO
+  `catalogo/` y `permisos.js` (data y lógica pura): `config.js` del paquete carga su propio
+  `.env` y hace `process.exit` si Node es viejo.
+  **Un token POR PERSONA** (`mcp_tokens`), hasheado y mostrado una sola vez, con el usuario
+  releído en CADA pedido (revocar vale al instante, M27.5) y tope de 5 activos. Se administra
+  desde Configuración → Conector de Claude, **sin capability**: el alcance es duro por `userId`
+  como `/me`, y pedir una obligaría a repartir un permiso nuevo para que cada uno conecte su
+  propio Claude.
+  ⚠️ **El token viaja en la URL y no es por comodidad**: un conector de Claude acepta servidores
+  sin auth o con OAuth, **no headers a medida**. Por eso `redactarUrl()` lo tacha antes de que
+  `actionTracking` y `errorLogs` lo persistan — la misma fuga que costó 38.553 filas con el
+  `x-access-token` en claro, con la credencial en otro lugar. La redacción es **por patrón**
+  (hexadecimal de 32+ en una URL), no por ruta. Lo prueba M27.8 buscando el token en la base.
+  ⚠️ Al desplegar, que nginx NO loguee el path de `/api/mcp/remoto/`, y `PUBLIC_API_URL` tiene
+  que estar seteada o la URL que se le entrega a la persona apunta a `localhost`.
+  **Sin estado** (`sessionIdGenerator: undefined`): nada que expirar ni que filtrar entre
+  usuarios, porque no hay estado. Tests **M27** (9), que hablan con un **cliente MCP de verdad**
+  —el del SDK— y no con `fetch` a mano: lo que hay que verificar es que el protocolo esté bien
+  hablado, y Duet usa un cliente, no curl.
 - **La configuración vive en `mcp/.env`** (gitignoreado), no en el comando de registro: por eso
   conectarlo es `claude mcp add sistema-interno --scope user -- node .../src/index.js`, sin
   `--env`. Lo crea `npm run login` preguntando la URL; `npm run conectar` hace el registro con

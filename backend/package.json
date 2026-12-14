@@ -18,6 +18,7 @@
     "@aws-sdk/client-s3": "^3.1076.0",
     "@aws-sdk/s3-request-presigner": "^3.1076.0",
     "@google/generative-ai": "^0.24.1",
+    "@modelcontextprotocol/sdk": "^1.32.2",
     "@node-rs/argon2": "^2.0.2",
     "@scalar/express-api-reference": "^0.10.7",
     "@sentry/node": "^10.63.0",

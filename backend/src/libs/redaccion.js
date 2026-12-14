@@ -16,6 +16,27 @@
 const PATRON_SENSIBLE = /(token|authorization|cookie|password|secret|api[-_]?key|contrasen|clave)/i;
 
 /**
+ * Un secreto largo en hexadecimal: los tokens del sistema son `randomBytes(32).toString('hex')`,
+ * o sea 64 caracteres. Se tacha desde 32 para cubrir también los más cortos.
+ */
+const PATRON_SECRETO_EN_URL = /\b[0-9a-f]{32,}\b/gi;
+
+/**
+ * Copia de la URL con los secretos del path tachados.
+ *
+ * ⚠️ **Hay credenciales que viajan en la URL y no hay forma de evitarlo**: un conector de
+ * Claude acepta servidores sin auth o con OAuth, no headers a medida, así que el token del
+ * conector remoto va en el path (`/mcp/remoto/<token>`). Sin esto, `actionTracking` escribiría
+ * ese token en claro en CADA llamada — que es exactamente la fuga que esta función existe para
+ * cerrar, con la credencial en otro lugar.
+ *
+ * Por patrón y no por ruta: el día que otro endpoint reciba un token por URL, ya está cubierto.
+ * @param {string} [url] - URL del request.
+ * @returns {string} La URL sin secretos.
+ */
+export const redactarUrl = (url = '') => String(url).replace(PATRON_SECRETO_EN_URL, '[REDACTED]');
+
+/**
  * Copia de los headers con los valores sensibles tachados.
  * @param {object} [headers] - Headers del request.
  * @returns {object} Copia segura de persistir.

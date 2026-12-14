@@ -1,5 +1,5 @@
 import { getIP } from '../libs/getIp.js';
-import { redactarHeaders, redactarBody } from '../libs/redaccion.js';
+import { redactarHeaders, redactarBody, redactarUrl } from '../libs/redaccion.js';
 
 /**
  * Bitácora de requests. Corre ANTES de cualquier autenticación, así que ve el request crudo:
@@ -33,7 +33,7 @@ export const actionTrackingMidd = async (req, res, next) => {
                         userId: req.user ? req.user.id : null,
                         ip: getIP(req),
                         method: req.method,
-                        url: req.url,
+                        url: redactarUrl(req.url),
                         header: JSON.stringify(redactarHeaders(req.headers)),
                         body: JSON.stringify(bodyActionTracking),
                         responseStatus: res.statusCode,

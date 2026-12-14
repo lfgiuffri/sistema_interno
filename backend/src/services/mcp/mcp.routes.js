@@ -23,8 +23,13 @@ import fs from 'fs';
 import { authRateLimit, verifyAccessToken } from '../../middlewares/index.js';
 import { responseManager } from '../../libs/responseManager.js';
 import { obtenerPaquete, ubicarPaquete } from './paquete.service.js';
+import remotoRoutes from './remoto.routes.js';
 
 const router = Router();
+
+// El conector remoto (solo lectura) y la administración de sus tokens. Van primero porque
+// `/remoto/:token` tiene que resolverse antes que cualquier ruta genérica de este router.
+router.use('/', remotoRoutes);
 
 /** URL pública de la API, que es lo que el instalador necesita saber. */
 const apiUrl = () => (process.env.PUBLIC_API_URL || 'http://localhost:3010/api').replace(/\/+$/, '');

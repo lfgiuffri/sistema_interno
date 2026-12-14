@@ -14,12 +14,14 @@ import {
   notificationsOutline,
   personCircleOutline,
   informationCircleOutline,
+  linkOutline,
 } from 'ionicons/icons'
 
 import NegocioSection from './sections/NegocioSection.vue'
 import NotificationsSection from './sections/NotificationsSection.vue'
 import AccountSection from './sections/AccountSection.vue'
 import AboutSection from './sections/AboutSection.vue'
+import ConectorSection from './sections/ConectorSection.vue'
 
 /** Definición de una sección de configuración. */
 export interface SettingsSectionDef {
@@ -45,6 +47,15 @@ export const SETTINGS_SECTIONS: SettingsSectionDef[] = [
     description: 'Push, no molestar y horario silencioso',
     icon: notificationsOutline,
     component: NotificationsSection,
+  },
+  {
+    // Va junto a «Mi cuenta» y no en Administración: el conector es PERSONAL —cada uno crea
+    // el suyo y ve lo que su rol permite— así que no necesita ninguna capability.
+    id: 'conector',
+    label: 'Conector de Claude',
+    description: 'Usar el sistema desde Claude Duet (solo lectura)',
+    icon: linkOutline,
+    component: ConectorSection,
   },
   {
     id: 'account',
