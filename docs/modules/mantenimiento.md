@@ -42,6 +42,10 @@ Deja el script en `/usr/local/bin`, la config en `/etc/sistema-interno-agente.en
 
 **El token** se guarda **hasheado** (sha256) y se muestra UNA sola vez, como el secreto de los webhooks. Si se pierde, se regenera desde la llave del listado (y hay que reinstalar el agente).
 
+⚠️ **El `tokenHash` NO sale en ninguna respuesta de la API** (2026-12-15). Hasta esa fecha sí salía: `...servidor.toJSON()` lo arrastraba, así que el listado y la ficha venían publicando el sha256 de cada servidor a cualquiera con `servidores:read` — y desde el conector remoto de MCP, también hacia afuera. El `tieneToken` que ya se calculaba existía justamente para no tener que mandarlo. Ahora todo lo que devuelve un servidor pasa por `sinSecretos()` **en el service** (listado, ficha, alta, edición, toggle y las dos configs de FullGlass), para que un endpoint nuevo no pueda volver a filtrarlo. Lo cubre **M20.10**.
+
+⚠️ **`ultima.discos` es un ARREGLO, siempre.** Es una columna `DataTypes.JSON` y una columna JSON vuelve parseada o como TEXTO **según el conector** — ver la sección del conector en `CLAUDE.md`. Con `DBDRIVER=mysql` (producción) llegaba como string y la ficha del servidor **no renderizaba**: un string tiene `.length`, así que el `v-if` daba true, el `v-for` iteraba CARACTERES y `.toFixed()` tiraba sobre undefined. El listado andaba porque no pinta discos, que es exactamente el síntoma que se reportó («el listado lo veo bien pero no puedo ver el detalle»). Se normaliza con `jsonColumnaArray` en los dos endpoints, y `cpu`/`ram`/`disco` de la ficha pasan por `Number()` como ya hacía el listado. Lo cubre **M20.9** — ⚠️ que **solo muerde con `DBDRIVER=mysql`**.
+
 ### El servicio corre con el filesystem en solo lectura
 
 El unit lleva `ProtectSystem=strict` + `ProtectHome=true` + `NoNewPrivileges=true`: el agente solo necesita **leer** `/proc` y `/etc`, así que no tiene por qué poder escribir nada. Consecuencia práctica, y **la trampa que ya nos comió una vez**:

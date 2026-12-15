@@ -120,7 +120,12 @@ npm ci                       # incluye devDependencies (Babel compila el build)
 NODE_ENV=production
 PORT=3010
 
-# Base de datos (¡DBDRIVER=mysql porque el server es MySQL, no MariaDB!)
+# Base de datos.
+# ⚠️ DBDRIVER tiene que coincidir con el MOTOR REAL del servidor: 'mysql' si es MySQL,
+# 'mariadb' si es MariaDB. No es solo cómo se conecta — decide de qué TIPO vuelven las
+# columnas (una JSON parseada o como texto, un DECIMAL como número o como "5.00"), y la
+# combinación cruzada arranca igual y lee distinto sin tirar un error. El backend avisa al
+# boot: buscá "⚠️ [DB] DBDRIVER=" en journalctl.
 DBDRIVER=mysql
 DB_HOST=127.0.0.1
 DB_PORT=3306
@@ -384,6 +389,7 @@ curl https://sys.positivemedia.com.ar/api/health   # → { "ok": true, "baseMs":
 | `no: 1045 ... Access denied for user 'sistema'@'127.0.0.1'` | El host SÍ está permitido pero la contraseña no coincide: `ALTER USER 'sistema'@'127.0.0.1' IDENTIFIED BY '<password>'` y revisar `DB_PASS` del `.env`. |
 | `no: 1049 ... Unknown database` | Falta crear la base (paso 4) o `DB_NAME` no coincide. |
 | `ECONNREFUSED 127.0.0.1:3306` | MySQL no está corriendo (`systemctl status mysql`) o escucha en otra interfaz (`bind-address` en `/etc/mysql/mysql.conf.d/mysqld.cnf` debe incluir `127.0.0.1`). |
+| La ficha de un servidor no abre (el listado sí) · los backup codes de MFA dan 500 · no se dispara ningún webhook | **`DBDRIVER` no coincide con el motor que hay del otro lado.** El conector no solo cambia cómo se conecta: cambia de qué TIPO vuelven las columnas (`JSON` como texto, `DECIMAL` como `"5.00"`), y eso no tira error, devuelve otro tipo. Verificalo con `journalctl -u sistema-interno \| grep '\[DB\]'`: si aparece `⚠️ [DB] DBDRIVER=... pero el servidor es ...`, poné en el `.env` el que diga el aviso y reiniciá. El código está blindado desde 2026-12-15 (`backend/src/libs/jsonColumna.js`), pero el `.env` igual tiene que quedar derecho. Detalle en `CLAUDE.md` § El CONECTOR cambia los tipos que se leen. |
 | `no: 45044 ... RSA public key is not available client side` (`ER_CANNOT_RETRIEVE_RSA_KEY`) | El `.env` quedó con `DBDRIVER=mariadb` (el default de `.env.example`) pero **el servidor es MySQL 8**, que autentica con `caching_sha2_password`; el conector de MariaDB no pide la clave RSA y aborta. Ojo: **no falla al arrancar** — mientras MySQL tenga al usuario en cache anda por el camino rápido, y explota más tarde (al reiniciar MySQL, con `FLUSH PRIVILEGES` o al cambiar la contraseña), así que parece un problema nuevo. Arreglo: `DBDRIVER=mysql` en el `.env` + `sudo systemctl restart sistema-interno`. El backend avisa el cruce al boot con `⚠️ [DB] DBDRIVER=...`. |
 | `JWT_SECRET` | En producción el backend NO arranca sin `JWT_SECRET` en el `.env`. |
 

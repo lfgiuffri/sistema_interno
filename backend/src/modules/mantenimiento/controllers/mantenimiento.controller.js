@@ -72,7 +72,7 @@ export const create = async (req, res) => {
     try {
         const { servidor, token } = await svc.createServidor(req.models, matchedData(req));
         if (req.io) req.io.to('app').emit('servidor:created', { id: servidor.id });
-        return await responseManager(201, { ...servidor.toJSON(), token }, req, res, false);
+        return await responseManager(201, { ...servidor, token }, req, res, false);
     } catch (e) { return bizCatch(e, req, res); }
 };
 

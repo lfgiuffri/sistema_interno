@@ -93,6 +93,16 @@ function duracion(desde: string, hasta: string | null): string {
   return min < 60 ? `${min} min` : `${Math.floor(min / 60)} h ${min % 60} min`
 }
 
+/**
+ * Espacio libre de un montaje, tolerando que el dato no venga.
+ * El agente no siempre informa `libreGb` (un montaje pseudo-filesystem como
+ * /sys/firmware/efi/efivars reporta 0 o nada), y un `.toFixed()` sobre undefined tira y se
+ * lleva puesta la ficha entera. Un guion dice «no hay dato», que es la verdad.
+ */
+function libreGb(d: { libreGb?: number | null }): string {
+  return typeof d.libreGb === 'number' ? `${d.libreGb.toFixed(1)} GB libres` : '—'
+}
+
 let loadedOnce = false
 onMounted(async () => {
   loadedOnce = true
@@ -360,7 +370,15 @@ function lanzar(tipo: 'sql' | 'deploy'): void {
           </section>
 
           <!-- Detalle de discos -->
-          <section v-if="servidor.ultima?.discos?.length" class="ds-card p-4 mb-5">
+          <!--
+            `Array.isArray` y no `?.length`: `discos` es una columna JSON y el backend llegó a
+            servirla como TEXTO (ver backend/src/libs/jsonColumna.js). Un string tiene `.length`,
+            así que la condición daba true, el v-for iteraba CARACTERES y el `.toFixed()` de
+            abajo tiraba sobre undefined: la ficha entera dejaba de renderizar por el bloque de
+            discos. El arreglo de fondo está en el backend; esto es para que un dato raro se
+            lleve puesto como mucho esta tarjeta.
+          -->
+          <section v-if="Array.isArray(servidor.ultima?.discos) && servidor.ultima.discos.length" class="ds-card p-4 mb-5">
             <h2 class="text-xs font-semibold text-ink mb-2">Discos</h2>
             <div class="space-y-2">
               <div v-for="d in servidor.ultima.discos" :key="d.montaje" class="flex items-center gap-3">
@@ -373,7 +391,7 @@ function lanzar(tipo: 'sql' | 'deploy'): void {
                   ></div>
                 </div>
                 <span class="tnum text-xs text-ink w-12 text-right">{{ d.uso }}%</span>
-                <span class="tnum text-2xs text-ink-faint w-24 text-right">{{ d.libreGb.toFixed(1) }} GB libres</span>
+                <span class="tnum text-2xs text-ink-faint w-24 text-right">{{ libreGb(d) }}</span>
               </div>
             </div>
           </section>

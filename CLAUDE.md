@@ -159,6 +159,45 @@ Paginación en `meta` (helper `Paginate`). Validación: express-validator → 42
 - Instalación nueva: `npm run init_db` (CREATE DATABASE + `sync()` + seeds condicionales).
 - **Todo cambio de schema sobre una base con datos → migración**, nunca `sync({alter})`.
 
+### ⚠️ El CONECTOR cambia los tipos que se leen (2026-12-15)
+
+`DBDRIVER` no es solo cómo se conecta: **decide de qué TIPO vuelven las columnas**. Medido
+contra la misma base, el mismo modelo y la misma consulta:
+
+| | `DataTypes.JSON` | `DECIMAL` |
+|---|---|---|
+| `DBDRIVER=mariadb` | arreglo/objeto | `5` (number) |
+| `DBDRIVER=mysql` | **`"[{…}]"` (string)** | **`"5.00"` (string)** |
+
+En MariaDB `JSON` es un ALIAS de LONGTEXT (no hay tipo nativo), así que por el cable viaja
+texto; el conector `mariadb` lo parsea porque sabe que el atributo del modelo es JSON, y
+`mysql2` solo parsea el JSON NATIVO de MySQL. Sequelize no lo compensa, y **`raw: true` no es
+la causa**: pasa también sobre una instancia.
+
+Esto importa porque **desarrollo corre con `mariadb` y producción con `mysql`**
+(`docs/deploy-vps-oracle.md`): el mismo código devuelve tipos distintos en las dos máquinas y
+SIEMPRE anda en la que se prueba. No tira un error — devuelve otro tipo y el código sigue.
+Costó tres bugs mudos, los tres encontrados juntos el 2026-12-15:
+
+- **La ficha del servidor no renderizaba.** `servidor_metricas.discos` llegaba como texto; un
+  string tiene `.length`, así que el `v-if` daba true, el `v-for` iteraba CARACTERES y el
+  `.toFixed()` tiraba sobre undefined. El listado andaba porque no pinta discos.
+- **Los backup codes de MFA no servían para entrar.** `.indexOf(hash)` sobre el JSON crudo
+  encuentra el hash igual (es subcadena), así que daba por VÁLIDO el código y explotaba en el
+  `.filter()` siguiente: 500 que no nombraba a MFA.
+- **Ningún webhook se disparaba.** `eventMatches` arranca con `Array.isArray(...)`: correcto
+  en sí mismo, pero con un string ninguna suscripción matcheaba nunca. Sin error, sin entrega
+  fallida, sin nada que mirar en el historial.
+
+**La regla**: toda lectura de una columna JSON pasa por **`jsonColumna` / `jsonColumnaArray`**
+(`libs/jsonColumna.js`, en el barrel). Son idempotentes, así que el mismo código sirve con los
+dos conectores. Los `DECIMAL` que la API promete como número van con `Number()` — el listado de
+servidores ya lo hacía y la ficha no, y por eso los dos endpoints del mismo recurso devolvían
+tipos distintos. ⚠️ **Un test de esto no muerde con `DBDRIVER=mariadb`**: para verlo fallar hay
+que levantar el backend con `DBDRIVER=mysql` (M20.9 se verificó así).
+⚠️ Quedan SIN cobertura e2e los dos consumidores de MFA y webhooks (se verificaron a mano
+contra la base real): no hay specs de backup codes ni de entrega de webhooks.
+
 ---
 
 ## Frontend (design system propio)

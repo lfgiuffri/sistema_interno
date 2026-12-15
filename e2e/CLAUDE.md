@@ -143,6 +143,17 @@ test('MNN.1 - crea un recurso', async ({ authedApi }) => {
 
 ## Verificación
 
+> ⚠️ **Un test de tipos de columna NO muerde con el conector de desarrollo.** `DBDRIVER`
+> decide de qué TIPO vuelven las columnas: con `mariadb` (el `.env` de desarrollo) una columna
+> `JSON` llega parseada y un `DECIMAL` como número; con `mysql` (**producción**) llegan como
+> texto. Un test que verifica `Array.isArray(...)` o `toBe(97)` pasa igual con el bug puesto si
+> se corre con `mariadb`. Para verlo fallar hay que levantar el backend con el conector de
+> producción: `cd backend && DBDRIVER=mysql npm run dev`. Así se verificaron **M20.9** y
+> **M20.5b**, y así se corrió la suite entera (269/269) por primera vez. Detalle en `CLAUDE.md`
+> § El CONECTOR cambia los tipos que se leen.
+> ⚠️ Correr la suite varias veces seguidas agota el rate limit (`/agente/metricas` da 429):
+> reiniciá el backend, que el contador vive en memoria.
+
 ```bash
 cd e2e
 npx playwright test --list   # Debe listar todos los tests sin errores de parseo

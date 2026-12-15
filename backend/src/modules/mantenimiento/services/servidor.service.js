@@ -14,7 +14,7 @@
 
 import crypto from 'crypto';
 import { Op } from 'sequelize';
-import { getAppConfigNumber } from '../../../kernel/index.js';
+import { getAppConfigNumber, jsonColumnaArray } from '../../../kernel/index.js';
 import { abrirIncidente, resolverIncidente, CAMPO_ALERTA } from './alerta.service.js';
 
 /**
@@ -53,6 +53,27 @@ export const umbralesDe = async (models, servidor) => ({
 // ─── ABM ─────────────────────────────────────────────────────────────────────────────
 
 /**
+ * Pasa un servidor a JSON **sin su `tokenHash`**, reemplazándolo por `tieneToken`.
+ *
+ * ⚠️ El token del agente se guarda hasheado y se muestra UNA sola vez al generarlo; esa es toda
+ * la protección que tiene. Pero `...servidor.toJSON()` arrastraba la columna entera, así que el
+ * listado y la ficha venían publicando el sha256 de cada servidor a cualquiera con
+ * `servidores:read` — y desde el conector remoto de MCP, también hacia afuera. El `tieneToken`
+ * que ya se calculaba existía justamente para no tener que mandar el hash: faltaba sacarlo.
+ *
+ * No es «solo un hash»: es el verificador del único secreto que le da a un VPS derecho a
+ * reportar métricas y a pedir trabajos de FullGlass. Se saca en UNA función para que las dos
+ * respuestas (y las que vengan) no puedan volver a divergir.
+ * @param {object} servidor - Instancia Sequelize del servidor.
+ * @returns {object} El servidor serializado, sin `tokenHash` y con `tieneToken`.
+ */
+const sinSecretos = (servidor) => {
+    const { tokenHash, ...resto } = servidor.toJSON();
+    return { ...resto, tieneToken: !!tokenHash };
+};
+
+
+/**
  * Listado de servidores con su última métrica y los incidentes abiertos (sin N+1).
  * @param {object} models - Modelos de la app.
  * @returns {Promise<object[]>} Servidores con `ultima` e `incidentes`.
@@ -80,14 +101,13 @@ export const listServidores = async (models) => {
     for (const i of abiertos) (porServidor[i.servidorId] ??= []).push(i.tipo);
 
     return servidores.map(s => ({
-        ...s.toJSON(),
-        tieneToken: !!s.tokenHash,
+        ...sinSecretos(s),
         ultima: ultima[s.id]
             ? {
                 cpu: Number(ultima[s.id].cpu),
                 ram: Number(ultima[s.id].ram),
                 disco: Number(ultima[s.id].disco),
-                discos: ultima[s.id].discos,
+                discos: jsonColumnaArray(ultima[s.id].discos),
                 createdAt: ultima[s.id].createdAt,
             }
             : null,
@@ -118,9 +138,9 @@ export const getServidor = async (models, id, dias = 2) => {
         ServidorIncidente.findAll({ where: { servidorId: id }, order: [['createdAt', 'DESC']], limit: 30, raw: true }),
     ]);
 
+    const fina = metricas.length ? metricas[metricas.length - 1] : null;
     return {
-        ...servidor.toJSON(),
-        tieneToken: !!servidor.tokenHash,
+        ...sinSecretos(servidor),
         umbrales: await umbralesDe(models, servidor),
         // Serie fina para el gráfico de las últimas horas.
         serie: metricas.map(m => ({
@@ -136,7 +156,20 @@ export const getServidor = async (models, id, dias = 2) => {
             ram: Number(d.ramProm), ramMax: Number(d.ramMax),
             disco: Number(d.discoProm), discoMax: Number(d.discoMax),
         })),
-        ultima: metricas.length ? { ...metricas[metricas.length - 1] } : null,
+        // ⚠️ `cpu`/`ram`/`disco` son DECIMAL y, igual que la columna JSON, vuelven distinto
+        // según el conector: el `mariadb` los da como NÚMERO y `mysql2` como el string "97.00".
+        // El listado ya los pasaba por `Number()`; la ficha no, así que los dos endpoints del
+        // mismo recurso devolvían tipos distintos y la ficha mentía sobre su contrato en
+        // producción. (Lo delataba M20.5b, que solo pasaba con el conector de desarrollo.)
+        ultima: fina
+            ? {
+                ...fina,
+                cpu: Number(fina.cpu),
+                ram: Number(fina.ram),
+                disco: Number(fina.disco),
+                discos: jsonColumnaArray(fina.discos),
+            }
+            : null,
         incidentes,
     };
 };
@@ -156,7 +189,7 @@ export const createServidor = async (models, data) => {
     // Solo los que monitoreamos llevan agente, así que solo ellos necesitan token.
     const token = data.monitorea === false ? null : crypto.randomBytes(32).toString('hex');
     const servidor = await Servidor.create({ ...data, tokenHash: token ? hashToken(token) : null });
-    return { servidor, token };
+    return { servidor: sinSecretos(servidor), token };
 };
 
 /**
@@ -194,7 +227,7 @@ export const updateServidor = async (models, id, data) => {
             { where: { servidorId: servidor.id, tipo: { [Op.in]: apagadas }, resueltoAt: null } }
         );
     }
-    return servidor;
+    return sinSecretos(servidor);
 };
 
 /**
@@ -221,7 +254,7 @@ export const toggleServidor = async (models, id) => {
     const servidor = await models.Servidor.findByPk(id);
     if (!servidor) return null;
     await servidor.update({ activo: !servidor.activo });
-    return servidor;
+    return sinSecretos(servidor);
 };
 
 /**

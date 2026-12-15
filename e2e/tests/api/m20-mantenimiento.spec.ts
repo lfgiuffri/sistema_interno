@@ -198,6 +198,62 @@ test.describe('M20: Mantenimiento — Servidores', () => {
     expect(body.data.token).toBeNull();
   });
 
+  test('M20.9 - `discos` sale como ARREGLO en el listado y en la ficha, nunca como texto', async ({ adminApi, playwright }) => {
+    // `servidor_metricas.discos` es una columna JSON, y una columna JSON vuelve parseada o
+    // como TEXTO según el conector: el `mariadb` la parsea, `mysql2` no (en MariaDB `JSON` es
+    // un alias de LONGTEXT, así que por el cable viaja texto). Desarrollo usa DBDRIVER=mariadb
+    // y producción DBDRIVER=mysql, así que el mismo código devolvía tipos distintos y SIEMPRE
+    // andaba en la máquina donde se probaba. En producción la ficha del servidor no renderizaba:
+    // un string tiene `.length`, el v-for iteraba CARACTERES y `.toFixed()` tiraba sobre
+    // undefined.
+    // ⚠️ Este test NO muerde con DBDRIVER=mariadb (ahí el conector ya parsea). Para verlo
+    // fallar hay que levantar el backend con DBDRIVER=mysql, que es lo que corre en producción.
+    //
+    // Reporta su propia métrica: los tests anteriores de la historia dejaron como última una
+    // SIN discos, y entonces esto pasaría con un arreglo vacío sin probar nada.
+    const agente = await playwright.request.newContext({ baseURL: `${API_BASE}/` });
+    await expectSuccess(await agente.post('agente/metricas', {
+      headers: { 'x-agent-token': token },
+      data: { cpu: 10, ram: 20, disco: 30, discos: [{ montaje: '/', uso: 30, libreGb: 12.5 }] },
+    }), 200);
+    await agente.dispose();
+
+    const ficha = await adminApi.get(`${APP_ENDPOINTS.servidores}/${servidorId}`);
+    const detalle = (await expectSuccess(ficha, 200)).data;
+    expect(Array.isArray(detalle.ultima.discos)).toBe(true);
+    expect(detalle.ultima.discos[0]).toMatchObject({ montaje: expect.any(String), uso: expect.any(Number) });
+
+    const lista = await adminApi.get(APP_ENDPOINTS.servidores);
+    const mio = (await expectSuccess(lista, 200)).data.find((s: { id: number }) => s.id === servidorId);
+    expect(Array.isArray(mio.ultima.discos)).toBe(true);
+  });
+
+  test('M20.10 - el `tokenHash` del agente NO sale en ninguna respuesta', async ({ adminApi }) => {
+    // El token del agente se guarda hasheado y se muestra una sola vez; ese hash es el
+    // verificador del único secreto que le da a un VPS derecho a reportar y a pedir trabajos de
+    // FullGlass. `...servidor.toJSON()` lo arrastraba, así que el listado y la ficha lo venían
+    // publicando a cualquiera con `servidores:read` — y desde el conector remoto de MCP, también
+    // hacia afuera. El `tieneToken` que ya existía estaba justamente para no mandarlo.
+    const ficha = await adminApi.get(`${APP_ENDPOINTS.servidores}/${servidorId}`);
+    const detalle = (await expectSuccess(ficha, 200)).data;
+    expect(detalle).not.toHaveProperty('tokenHash');
+    expect(detalle.tieneToken).toBe(true);   // el dato útil sigue estando
+
+    const lista = await adminApi.get(APP_ENDPOINTS.servidores);
+    for (const s of (await expectSuccess(lista, 200)).data) expect(s).not.toHaveProperty('tokenHash');
+
+    // Las mutaciones devuelven el servidor por su cuenta: se sanean en el SERVICE para que un
+    // endpoint nuevo no pueda volver a filtrarlo.
+    const alta = await adminApi.post(APP_ENDPOINTS.servidores, { data: { ...makeNombre('VPS'), ip: ipUnica() } });
+    const creado = (await expectSuccess(alta, 201)).data;
+    cleanup.push(`servidores/${creado.id}`);
+    expect(creado).not.toHaveProperty('tokenHash');
+    expect(creado.token).toHaveLength(64);   // el token en claro SÍ, una sola vez
+
+    const toggle = await adminApi.patch(`${APP_ENDPOINTS.servidores}/${creado.id}/active`);
+    expect((await expectSuccess(toggle, 200)).data).not.toHaveProperty('tokenHash');
+  });
+
   test('M20.8 - sin auth → 401; el fixture (sin servidores:read) → 403; inexistente → 404', async ({ unauthApi, authedApi, adminApi }) => {
     await expectError(await unauthApi.get(APP_ENDPOINTS.servidores), 401);
     await expectError(await authedApi.get(APP_ENDPOINTS.servidores), 403);

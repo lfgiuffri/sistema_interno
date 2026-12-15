@@ -141,6 +141,17 @@ export const getModels = () => {
  * MariaDB contra MySQL 8 muriendo por la clave RSA de `caching_sha2_password`). Un aviso al
  * boot convierte esa cacería en una línea de log.
  *
+ * ⚠️ **Y el problema no son solo los errores de conexión: cambian los TIPOS que se leen.**
+ * Medido contra la misma base, la misma consulta y el mismo modelo, con `mysql2` apuntando a
+ * un MariaDB: una columna `DataTypes.JSON` vuelve como STRING en vez de parseada (en MariaDB
+ * `JSON` es un alias de LONGTEXT, así que por el cable viaja texto y mysql2 solo parsea el
+ * JSON nativo de MySQL), y un `DECIMAL` vuelve como `"5.00"` en vez de `5`. Eso no tira
+ * ningún error: devuelve datos de otro tipo, y el código sigue. Costó tres bugs mudos en
+ * producción —la ficha de servidor sin renderizar, los backup codes de MFA inservibles y
+ * ningún webhook disparándose nunca— porque desarrollo corre con el conector que SÍ parsea.
+ * El blindaje del código vive en `libs/jsonColumna.js`; este aviso es para que además el
+ * `.env` quede derecho.
+ *
  * Nunca tumba el arranque: es un diagnóstico, no una validación.
  * @returns {Promise<void>}
  */
@@ -154,7 +165,8 @@ const avisarDialectoDisparejo = async () => {
         console.warn(
             `⚠️  [DB] DBDRIVER=${DB_DIALECT} pero el servidor es ${motor} (${version}). ` +
             `Poné DBDRIVER=${servidorEsMariadb ? 'mariadb' : 'mysql'} en el .env y reiniciá: ` +
-            'la combinación cruzada arranca pero da errores raros de conexión más adelante.'
+            'la combinación cruzada arranca pero lee DISTINTO (columnas JSON como texto, DECIMAL ' +
+            'como string) y da errores raros de conexión más adelante.'
         );
     } catch { /* el diagnóstico no puede impedir el boot */ }
 };

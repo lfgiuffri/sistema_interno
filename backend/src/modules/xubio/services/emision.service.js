@@ -41,6 +41,7 @@ import { Op } from 'sequelize';
 import { escribir } from './api.service.js';
 import { armarComprobantes } from './armado.service.js';
 import { exigirMapeoCompleto } from './validacion.service.js';
+import { jsonColumna } from '../../../kernel/index.js';
 
 /**
  * Pedirle el CAE a ARCA. ⚠️ **Es un segundo llamado, y no es opcional**: lo que devuelve el
@@ -478,7 +479,12 @@ export const verEmision = async (models, id) => {
         e.statusCode = 404;
         throw e;
     }
-    return fila.toJSON();
+    // `payload` y `respuesta` son columnas JSON: llegan parseadas o como texto según el
+    // conector (ver `libs/jsonColumna.js`). La pantalla las muestra indentadas, así que con un
+    // string se veían como una línea escapada ilegible — que es justo lo contrario de para qué
+    // se guardan enteras.
+    const fila_ = fila.toJSON();
+    return { ...fila_, payload: jsonColumna(fila_.payload), respuesta: jsonColumna(fila_.respuesta) };
 };
 
 /**

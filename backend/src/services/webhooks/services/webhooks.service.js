@@ -20,6 +20,7 @@
  */
 
 import crypto from 'crypto';
+import { jsonColumnaArray } from '../../../libs/jsonColumna.js';
 import { pingRedis, getRedisConfig } from '../../../config/redis.js';
 
 /** Cantidad máxima de intentos de entrega (configurable por entorno). Clamp 1..10. */
@@ -79,13 +80,19 @@ const getQueueName = () => {
 /**
  * Decide si una suscripción está interesada en un evento dado.
  * Función pura → fácil de testear: matchea por nombre exacto o por comodín "*".
- * @param {string[]} subscribedEvents - Eventos a los que está suscripta (o ["*"]).
+ *
+ * ⚠️ `webhook_subscriptions.events` es una columna JSON y **llega como texto o como arreglo
+ * según el conector** (ver `libs/jsonColumna.js`), así que se normaliza acá. El guard
+ * `Array.isArray(...)` —correcto en sí mismo— convertía ese detalle del driver en «ninguna
+ * suscripción matchea nunca»: en producción (`DBDRIVER=mysql`) no se disparaba un solo
+ * webhook, sin error, sin entrega fallida y sin nada que mirar en el historial.
+ * @param {string[]|string} subscribedEvents - Eventos suscriptos (arreglo o el JSON crudo).
  * @param {string} event - Evento disparado.
  * @returns {boolean} true si la suscripción debe recibir el evento.
  */
 export const eventMatches = (subscribedEvents, event) => {
-    if (!Array.isArray(subscribedEvents)) return false;
-    return subscribedEvents.includes(WILDCARD_EVENT) || subscribedEvents.includes(event);
+    const suscriptos = jsonColumnaArray(subscribedEvents);
+    return suscriptos.includes(WILDCARD_EVENT) || suscriptos.includes(event);
 };
 
 /**

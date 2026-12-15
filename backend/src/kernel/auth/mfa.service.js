@@ -10,6 +10,7 @@
 import crypto from 'crypto';
 // otplib es CommonJS: import default + destructuring (interop ESM↔CJS robusto).
 import otplib from 'otplib';
+import { jsonColumnaArray } from '../../libs/jsonColumna.js';
 const { authenticator } = otplib;
 
 // Ventana de ±1 step (30s) para tolerar desfasajes de reloj del dispositivo.
@@ -76,14 +77,23 @@ export const hashBackupCode = (code) =>
 
 /**
  * Consume un backup code: si coincide con alguno guardado, lo devuelve removido del set.
+ *
+ * ⚠️ Normaliza la entrada con `jsonColumnaArray` porque `users.mfaBackupCodes` es una columna
+ * JSON y **llega como texto o como arreglo según el conector** (ver `libs/jsonColumna.js`).
+ * Con un string el fallo era venenoso y mudo: `.indexOf(hash)` encuentra el hash igual —es
+ * subcadena del JSON crudo— así que daba por VÁLIDO el código y recién explotaba en el
+ * `.filter()` de la línea siguiente, que un string no tiene. En producción (`DBDRIVER=mysql`)
+ * eso dejaba los backup codes inservibles para entrar, con un 500 que no nombraba a MFA.
+ * Se normaliza acá y no en el controller: es el único lugar que los interpreta.
  * @param {string} code - Código ingresado por el usuario.
- * @param {string[]} hashedCodes - Códigos hasheados guardados.
+ * @param {string[]|string} hashedCodes - Códigos hasheados guardados (arreglo o el JSON crudo).
  * @returns {{ valid: boolean, remaining: string[] }} Validez + set restante (sin el usado).
  */
 export const consumeBackupCode = (code, hashedCodes = []) => {
+    const guardados = jsonColumnaArray(hashedCodes);
     const h = hashBackupCode(code);
-    const idx = hashedCodes.indexOf(h);
-    if (idx === -1) return { valid: false, remaining: hashedCodes };
-    const remaining = hashedCodes.filter((_, i) => i !== idx); // un solo uso
+    const idx = guardados.indexOf(h);
+    if (idx === -1) return { valid: false, remaining: guardados };
+    const remaining = guardados.filter((_, i) => i !== idx); // un solo uso
     return { valid: true, remaining };
 };

@@ -15,6 +15,9 @@
 export { responseManager } from '../libs/responseManager.js';
 export { default as Paginate } from '../libs/paginate.js';
 
+// Lectura de columnas JSON (vuelven parseadas o como texto según el conector — ver el archivo).
+export { jsonColumna, jsonColumnaArray } from '../libs/jsonColumna.js';
+
 // Validación de input (wrapper de express-validator).
 export { validator } from '../middlewares/index.js';
 
