@@ -41,6 +41,11 @@ export const AUTH_ENDPOINTS = {
   refresh: 'auth/refresh',
   changePassword: 'auth/change-password',
   mfaStatus: 'auth/mfa/status',
+  mfaEnroll: 'auth/mfa/enroll',
+  mfaActivate: 'auth/mfa/activate',
+  mfaDisable: 'auth/mfa/disable',
+  // 2º paso del login: intercambia el mfaToken + un TOTP o un backup code por la sesión.
+  mfaLogin: 'auth/mfa/login',
   // Contexto de sesión (verifyAccessToken): user + módulos + capabilities.
   me: 'me',
   myAccount: 'users/my-account',

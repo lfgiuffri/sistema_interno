@@ -151,8 +151,12 @@ test('MNN.1 - crea un recurso', async ({ authedApi }) => {
 > producción: `cd backend && DBDRIVER=mysql npm run dev`. Así se verificaron **M20.9** y
 > **M20.5b**, y así se corrió la suite entera (269/269) por primera vez. Detalle en `CLAUDE.md`
 > § El CONECTOR cambia los tipos que se leen.
-> ⚠️ Correr la suite varias veces seguidas agota el rate limit (`/agente/metricas` da 429):
-> reiniciá el backend, que el contador vive en memoria.
+> ⚠️ **Correr la suite dos veces seguidas la pone en rojo, y no es un test roto.** Las rutas
+> `/agente/*` tienen rate limit PROPIO (30/min por IP para métricas) y **no se apaga en
+> desarrollo**, a diferencia del limitador global y el de `/auth` (`isDev` los vuelve noop).
+> Una corrida entera gasta casi todo el cupo, así que la siguiente da 429 en **M20.3** o en
+> **M24.1** y arrastra a su describe serial. Esperá el minuto o reiniciá el backend, que el
+> contador vive en memoria.
 
 ```bash
 cd e2e

@@ -195,8 +195,13 @@ dos conectores. Los `DECIMAL` que la API promete como número van con `Number()`
 servidores ya lo hacía y la ficha no, y por eso los dos endpoints del mismo recurso devolvían
 tipos distintos. ⚠️ **Un test de esto no muerde con `DBDRIVER=mariadb`**: para verlo fallar hay
 que levantar el backend con `DBDRIVER=mysql` (M20.9 se verificó así).
-⚠️ Quedan SIN cobertura e2e los dos consumidores de MFA y webhooks (se verificaron a mano
-contra la base real): no hay specs de backup codes ni de entrega de webhooks.
+Los tres tienen cobertura desde el mismo día: **M20.9/M20.10** (servidores), **M28** (MFA:
+enrolar, activar, login de dos pasos, backup code de un solo uso, step-up para desactivar) y
+**M29** (webhooks: a quién le llega cada evento, entrega real contra un receptor HTTP local
+con verificación de la firma HMAC, inactivas, log y receptor caído). Los tres se verificaron
+rompiendo el arreglo a propósito **con `DBDRIVER=mysql`**, que es la única forma de que
+muerdan. Antes de esto, MFA tenía UN test (`/auth/mfa/status` devolviendo false) y webhooks
+ninguno — por eso los dos bugs llegaron a producción.
 
 ---
 
