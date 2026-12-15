@@ -1,6 +1,7 @@
 import { test, expect } from '../../fixtures/auth.fixture';
 import { APP_ENDPOINTS } from '../../helpers/constants';
 import { expectSuccess, expectSuccessData, expectError } from '../../helpers/response';
+import { hardDeleteByPath } from '../../helpers/hardCleanup';
 import { createServer, type Server } from 'node:http';
 import { createHmac } from 'node:crypto';
 import type { APIRequestContext } from '@playwright/test';
@@ -27,7 +28,11 @@ import type { APIRequestContext } from '@playwright/test';
 test.describe.configure({ mode: 'serial' });
 
 test.describe('M29: Webhooks', () => {
+  /** Las que siguen vivas: M29.8 las da de baja por la API (que es parte del contrato). */
   const creadas: number[] = [];
+  /** TODAS las que este spec creó, para el hard-delete final. Ésta nunca se achica: una que
+   *  ya se dio de baja por la API sigue existiendo en la tabla, porque ese borrado es soft. */
+  const todas: number[] = [];
   /** Lo que recibió el receptor local, en orden. */
   const recibidos: Array<{ event: string; firma: string; cuerpo: string; delivery: string }> = [];
   let servidor: Server;
@@ -54,6 +59,10 @@ test.describe('M29: Webhooks', () => {
 
   test.afterAll(async () => {
     await new Promise<void>((listo) => servidor.close(() => listo()));
+    // El DELETE de la API es SOFT: la fila queda. Sin este hard-delete las suscripciones de
+    // prueba se acumulan corrida tras corrida, que es como se juntaron 232 formas de
+    // facturación antes de que alguien las viera en una pantalla.
+    for (const id of todas) await hardDeleteByPath(`webhooks/subscriptions/${id}`);
   });
 
   /** Alta de suscripción, anotándola para el cleanup. Devuelve la fila (con su `secret`). */
@@ -67,6 +76,7 @@ test.describe('M29: Webhooks', () => {
     });
     const sub = await expectSuccessData(res, 201);
     creadas.push(sub.id);
+    todas.push(sub.id);
     return sub;
   };
 

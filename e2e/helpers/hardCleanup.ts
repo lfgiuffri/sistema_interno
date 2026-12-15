@@ -9,6 +9,7 @@
  *   - areas/:id · empleados/:id · ... → DELETE del catálogo (con hijos)
  *   - users/:id               → DELETE FROM users
  *   - users/roles/:id         → DELETE FROM role_capabilities + roles
+ *   - webhooks/subscriptions/:id → DELETE FROM webhook_deliveries + webhook_subscriptions
  */
 import dotenv from 'dotenv';
 import path from 'path';
@@ -62,6 +63,15 @@ export async function hardDeleteByPath(cleanupPath: string): Promise<void> {
       'sitios': 'sitios_web',
       'incidencias': 'incidencias',
     };
+    // Webhooks: el DELETE de la API es soft, y una suscripción de prueba que sobrevive
+    // engorda la tabla igual que las 232 formas de facturación. Las entregas van primero (FK).
+    if (parts[0] === 'webhooks' && parts[1] === 'subscriptions' && parts[2]) {
+      const id = Number(parts[2]);
+      await conn.query('DELETE FROM webhook_deliveries WHERE subscriptionId = ?', [id]);
+      await conn.query('DELETE FROM webhook_subscriptions WHERE id = ?', [id]);
+      return;
+    }
+
     if (catalogTables[parts[0]] && parts[1] && parts[1] !== 'roles') {
       // Proyectos: primero los hijos (cobranza_eventos + cobranzas tienen FK al proyecto).
       if (parts[0] === 'proyectos') {
