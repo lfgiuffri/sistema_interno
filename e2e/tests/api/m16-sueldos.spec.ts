@@ -6,7 +6,9 @@ import { hardDeleteByPath } from '../../helpers/hardCleanup';
 /**
  * M16 — Sueldos: `salarioEnMes` (casos del análisis 04 §2.0: fin de mes, extensión hacia
  * atrás, desempate), actualización por % con overrides, aumentos programados (base única,
- * pisado AVISADO), planificación (fechaPago conservada, monto 0 borra) y cuentas protegidas.
+ * pisado AVISADO), planificación (fechaPago conservada, monto 0 borra), cuentas protegidas
+ * y **aguinaldo** (M16.9-13: períodos que lo devengan, base = mejor del semestre,
+ * prorrateo, convivencia con el sueldo en la misma celda).
  */
 test.describe('M16: Sueldos', () => {
   const cleanup: string[] = [];
@@ -168,6 +170,133 @@ test.describe('M16: Sueldos', () => {
     const res = await adminApi.put(`${APP_ENDPOINTS.sueldos}/${emp.id}`, { data: { sueldo: 100 } });
     const body = await expectError(res, 400);
     expect(body.message).toContain('activos');
+  });
+
+  // ───────────────────────── Aguinaldo (SAC) ─────────────────────────
+
+  /** Arma un historial a medida: un sueldo fijo por mes, en una sola tanda. */
+  async function historialEn(
+    adminApi: import('@playwright/test').APIRequestContext,
+    empleadoId: number, anio: number, porMes: Array<[number, number]>,
+  ) {
+    await expectSuccess(await adminApi.post(`${APP_ENDPOINTS.sueldos}/aumentos`, {
+      data: {
+        ids: [empleadoId], baseAnio: anio, baseMes: 1,
+        lineas: porMes.map(([mes, valor]) => ({ anio, mes, tipo: 'fijo', valor: String(valor) })),
+      },
+    }), 200);
+  }
+
+  async function planDe(adminApi: import('@playwright/test').APIRequestContext, anio: number, mes: number) {
+    const res = await adminApi.get(`${APP_ENDPOINTS.sueldos}/planificacion?anio=${anio}&mes=${mes}`);
+    return (await res.json()).data;
+  }
+
+  test('M16.9 - el aguinaldo solo aparece en mayo y noviembre, y solo para quien lo cobra', async ({ adminApi }) => {
+    const cobra = await crearEmpleado(adminApi, { generaAguinaldo: true });
+    const noCobra = await crearEmpleado(adminApi, { generaAguinaldo: false });
+    await adminApi.put(`${APP_ENDPOINTS.sueldos}/${cobra.id}`, { data: { sueldo: 1000000 } });
+    await adminApi.put(`${APP_ENDPOINTS.sueldos}/${noCobra.id}`, { data: { sueldo: 1000000 } });
+
+    // Octubre no devenga: el bloque viene apagado y sin filas.
+    const oct = await planDe(adminApi, 2024, 10);
+    expect(oct.aguinaldo.aplica).toBe(false);
+    expect(oct.aguinaldo.empleados).toEqual([]);
+
+    for (const mes of [5, 11]) {
+      const plan = await planDe(adminApi, 2024, mes);
+      expect(plan.aguinaldo.aplica).toBe(true);
+      expect(plan.aguinaldo.semestre).toBe(mes === 5 ? 1 : 2);
+      expect(plan.aguinaldo.mesPago).toBe(mes === 5 ? 6 : 12);
+      const ids = plan.aguinaldo.empleados.map((e: { id: number }) => e.id);
+      expect(ids).toContain(cobra.id);
+      // El que no lo cobra NO está, aunque sí esté en la grilla de sueldos.
+      expect(ids).not.toContain(noCobra.id);
+      expect(plan.empleados.map((e: { id: number }) => e.id)).toContain(noCobra.id);
+    }
+  });
+
+  test('M16.10 - la base es la MEJOR del semestre, no la del mes del período', async ({ adminApi }) => {
+    const emp = await crearEmpleado(adminApi, { generaAguinaldo: true });
+    // Historial a propósito NO monótono: el pico queda en septiembre y después BAJA, así
+    // que «la mitad del mes anterior» y «la mitad de la mejor del semestre» dan distinto.
+    // Con la regla vieja esto daría 750000; con la legal, 1000000.
+    await historialEn(adminApi, emp.id, 2024, [[7, 1200000], [9, 2000000], [11, 1500000]]);
+
+    const plan = await planDe(adminApi, 2024, 11);
+    const fila = plan.aguinaldo.empleados.find((e: { id: number }) => e.id === emp.id);
+    expect(fila.sueldoBase).toBe(2000000);
+    expect(fila.mesBase).toBe(9);
+    expect(fila.monto).toBe(1000000);
+    expect(fila.proporcional).toBe(false);
+    // El sueldo del período sigue siendo el de noviembre: son dos números distintos.
+    expect(plan.empleados.find((e: { id: number }) => e.id === emp.id).sueldoDelMes).toBe(1500000);
+  });
+
+  test('M16.11 - se prorratea por antigüedad cuando el ingreso cae dentro del semestre', async ({ adminApi }) => {
+    // Ingreso el 1/10: trabajó 92 de los 184 días del 2º semestre → la mitad del medio sueldo.
+    const emp = await crearEmpleado(adminApi, { generaAguinaldo: true, fechaIngreso: '2024-10-01' });
+    await historialEn(adminApi, emp.id, 2024, [[7, 1000000]]);
+
+    const fila = (await planDe(adminApi, 2024, 11)).aguinaldo.empleados
+      .find((e: { id: number }) => e.id === emp.id);
+    expect(fila.proporcional).toBe(true);
+    expect(fila.dias).toBe(92);
+    expect(fila.diasSemestre).toBe(184);
+    expect(fila.monto).toBe(250000); // (1.000.000 / 2) × 92/184
+  });
+
+  test('M16.12 - sueldo y aguinaldo conviven en la misma celda; fuera de mayo/noviembre se descarta', async ({ adminApi }) => {
+    const emp = await crearEmpleado(adminApi, { generaAguinaldo: true });
+    await adminApi.put(`${APP_ENDPOINTS.sueldos}/${emp.id}`, { data: { sueldo: 600000 } });
+    const cta = (await (await adminApi.get(`${APP_ENDPOINTS.sueldos}/cuentas`)).json()).data[0].id;
+
+    // Misma cuenta, mismo período, dos conceptos: antes se pisaban por clave única.
+    await expectSuccess(await adminApi.put(`${APP_ENDPOINTS.sueldos}/planificacion`, {
+      data: {
+        anio: 2024, mes: 11, disponibles: [],
+        celdas: [
+          { empleadoId: emp.id, cuentaId: cta, concepto: 'sueldo', monto: 600000, pagado: false },
+          { empleadoId: emp.id, cuentaId: cta, concepto: 'aguinaldo', monto: 300000, pagado: false },
+        ],
+      },
+    }), 200);
+
+    const mias = (await planDe(adminApi, 2024, 11)).celdas
+      .filter((c: { empleadoId: number }) => c.empleadoId === emp.id);
+    expect(mias).toHaveLength(2);
+    expect(mias.find((c: { concepto: string }) => c.concepto === 'sueldo').monto).toBe(600000);
+    expect(mias.find((c: { concepto: string }) => c.concepto === 'aguinaldo').monto).toBe(300000);
+
+    // Un aguinaldo en un período que no lo devenga se descarta en silencio (no es un error
+    // del que llama: es una fila que después ninguna pantalla mostraría).
+    await expectSuccess(await adminApi.put(`${APP_ENDPOINTS.sueldos}/planificacion`, {
+      data: {
+        anio: 2024, mes: 10, disponibles: [],
+        celdas: [{ empleadoId: emp.id, cuentaId: cta, concepto: 'aguinaldo', monto: 999999, pagado: false }],
+      },
+    }), 200);
+    const oct = (await planDe(adminApi, 2024, 10)).celdas
+      .filter((c: { empleadoId: number; concepto: string }) => c.empleadoId === emp.id && c.concepto === 'aguinaldo');
+    expect(oct).toHaveLength(0);
+  });
+
+  test('M16.13 - un concepto inventado → 422, y sin concepto se asume sueldo', async ({ adminApi }) => {
+    const emp = await crearEmpleado(adminApi, { generaAguinaldo: true });
+    const cta = (await (await adminApi.get(`${APP_ENDPOINTS.sueldos}/cuentas`)).json()).data[0].id;
+
+    await expectError(await adminApi.put(`${APP_ENDPOINTS.sueldos}/planificacion`, {
+      data: { anio: 2024, mes: 11, disponibles: [], celdas: [{ empleadoId: emp.id, cuentaId: cta, concepto: 'bonus', monto: 1, pagado: false }] },
+    }), 422);
+
+    // Sin `concepto` (un cliente viejo, la PWA cacheada) se guarda como sueldo, no un 422.
+    await expectSuccess(await adminApi.put(`${APP_ENDPOINTS.sueldos}/planificacion`, {
+      data: { anio: 2024, mes: 11, disponibles: [], celdas: [{ empleadoId: emp.id, cuentaId: cta, monto: 123456, pagado: false }] },
+    }), 200);
+    const celda = (await planDe(adminApi, 2024, 11)).celdas
+      .find((c: { empleadoId: number }) => c.empleadoId === emp.id);
+    expect(celda.concepto).toBe('sueldo');
+    expect(celda.monto).toBe(123456);
   });
 
   test('M16.8 - capability gating: el fixture no ve sueldos → 403', async ({ authedApi }) => {

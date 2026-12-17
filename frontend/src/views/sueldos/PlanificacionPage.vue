@@ -3,6 +3,11 @@
  * Planificación de pagos: matriz empleado × cuenta del período (default: MES ANTERIOR —
  * los sueldos se abonan al mes siguiente). Disponible por cuenta, restante, semáforo de
  * "falta" y AUTOGUARDADO con estado visible (Guardando… / Guardado ✓ / error).
+ *
+ * En los períodos de MAYO y NOVIEMBRE suma el bloque de AGUINALDO (SAC), que se cobra en
+ * junio y diciembre. Va en la MISMA tabla y no en una pantalla aparte porque sale de las
+ * mismas cuentas y del mismo «disponible»: separarlo obligaría a sumar dos pantallas de
+ * cabeza para saber si la plata alcanza, que es justo lo que esta pantalla resuelve.
  */
 import { ref, computed, onMounted } from 'vue'
 import {
@@ -11,7 +16,7 @@ import {
 } from '@ionic/vue'
 import { chevronBackOutline, chevronForwardOutline, checkmarkCircleOutline, syncOutline, alertCircleOutline, downloadOutline } from 'ionicons/icons'
 import { descargarCsv } from '@/composables/useCsv'
-import { useSueldosStore, type Planificacion } from '@/stores/sueldos'
+import { useSueldosStore, type Planificacion, type ConceptoPago } from '@/stores/sueldos'
 import { useMeStore } from '@/stores/me'
 import { useToast } from '@/composables/useToast'
 import { moneda as fmtMoneda, MESES } from '@/composables/useFormato'
@@ -37,7 +42,12 @@ const estadoGuardado = ref<'idle' | 'guardando' | 'ok' | 'error'>('idle')
 let guardarTimer: ReturnType<typeof setTimeout> | null = null
 
 const puedeEditar = computed(() => meStore.can('planificacion:manage'))
-const k = (e: number, c: number) => `${e}:${c}`
+// La clave lleva el CONCEPTO: sueldo y aguinaldo son dos pagos distintos de la misma cuenta
+// en el mismo período, así que sin él una celda pisaría a la otra en el estado local.
+const k = (e: number, c: number, concepto: ConceptoPago = 'sueldo') => `${concepto}:${e}:${c}`
+
+const filasAguinaldo = computed(() => plan.value?.aguinaldo?.empleados ?? [])
+const hayAguinaldo = computed(() => !!plan.value?.aguinaldo?.aplica)
 
 async function load(): Promise<void> {
   loading.value = true
@@ -49,8 +59,9 @@ async function load(): Promise<void> {
   montos.value = {}
   pagos.value = {}
   for (const c of data.celdas) {
-    montos.value[k(c.empleadoId, c.cuentaId)] = String(c.monto)
-    pagos.value[k(c.empleadoId, c.cuentaId)] = c.pagado
+    const clave = k(c.empleadoId, c.cuentaId, c.concepto ?? 'sueldo')
+    montos.value[clave] = String(c.monto)
+    pagos.value[clave] = c.pagado
   }
   disponibles.value = Object.fromEntries(data.disponibles.map(d => [d.cuentaId, String(d.monto)]))
   estadoGuardado.value = 'idle'
@@ -67,17 +78,36 @@ function cambiarMes(delta: number): void {
 
 // ── Totales calculados en vivo ──
 const num = (v: string | undefined) => Number(v) || 0
+
+// El total de una cuenta suma los DOS conceptos: el aguinaldo sale de la misma plata, así
+// que si no entrara acá el «restante» diría que alcanza cuando no alcanza.
 const totalColumna = (ctaId: number) =>
-  (plan.value?.empleados ?? []).reduce((acc, e) => acc + num(montos.value[k(e.id, ctaId)]), 0)
+  (plan.value?.empleados ?? []).reduce((acc, e) => acc + num(montos.value[k(e.id, ctaId)]), 0) +
+  filasAguinaldo.value.reduce((acc, a) => acc + num(montos.value[k(a.id, ctaId, 'aguinaldo')]), 0)
 const restante = (ctaId: number) => num(disponibles.value[ctaId]) - totalColumna(ctaId)
-const asignadoFila = (empId: number) =>
-  (plan.value?.cuentas ?? []).reduce((acc, c) => acc + num(montos.value[k(empId, c.id)]), 0)
+
+const asignadoFila = (empId: number, concepto: ConceptoPago = 'sueldo') =>
+  (plan.value?.cuentas ?? []).reduce((acc, c) => acc + num(montos.value[k(empId, c.id, concepto)]), 0)
 const faltaFila = (empId: number) => {
   const emp = plan.value?.empleados.find(e => e.id === empId)
   return (emp?.sueldoDelMes ?? 0) - asignadoFila(empId)
 }
+const faltaAguinaldo = (empId: number) => {
+  const fila = filasAguinaldo.value.find(a => a.id === empId)
+  return (fila?.monto ?? 0) - asignadoFila(empId, 'aguinaldo')
+}
 const claseFalta = (falta: number) => (Math.abs(falta) < 1 ? 'text-ok' : falta > 0 ? 'text-warn' : 'text-danger')
-const granTotal = computed(() => (plan.value?.empleados ?? []).reduce((acc, e) => acc + asignadoFila(e.id), 0))
+
+const totalAguinaldo = computed(() => filasAguinaldo.value.reduce((a, f) => a + f.monto, 0))
+const granTotal = computed(() =>
+  (plan.value?.empleados ?? []).reduce((acc, e) => acc + asignadoFila(e.id), 0) +
+  filasAguinaldo.value.reduce((acc, a) => acc + asignadoFila(a.id, 'aguinaldo'), 0))
+
+/** Por qué sale ese monto: la mejor remuneración del semestre, prorrateada si corresponde. */
+function detalleBase(a: { sueldoBase: number; mesBase: number; proporcional: boolean; dias: number; diasSemestre: number }): string {
+  const base = `Mitad de ${fmtMoneda(a.sueldoBase)} (mejor sueldo del semestre: ${MESES[a.mesBase - 1]})`
+  return a.proporcional ? `${base}, proporcional por ${a.dias} de ${a.diasSemestre} días` : base
+}
 
 // ── Autoguardado con coalescing (patrón del legado) ──
 function programarGuardado(): void {
@@ -90,12 +120,23 @@ function programarGuardado(): void {
 async function guardar(): Promise<void> {
   if (!plan.value) return
   const celdas = []
-  for (const e of plan.value.empleados) {
-    for (const c of plan.value.cuentas) {
-      const clave = k(e.id, c.id)
-      // Se mandan todas las celdas tocadas o con valor (monto 0 borra en el backend).
-      if (montos.value[clave] !== undefined || pagos.value[clave]) {
-        celdas.push({ empleadoId: e.id, cuentaId: c.id, monto: num(montos.value[clave]), pagado: !!pagos.value[clave] })
+  // Las dos tandas se arman igual; lo único que cambia es el concepto y de qué lista de
+  // empleados salen (el aguinaldo solo lo cobran los marcados en su ficha).
+  const tandas: Array<{ ids: number[]; concepto: ConceptoPago }> = [
+    { ids: plan.value.empleados.map(e => e.id), concepto: 'sueldo' },
+    { ids: filasAguinaldo.value.map(a => a.id), concepto: 'aguinaldo' },
+  ]
+  for (const tanda of tandas) {
+    for (const empleadoId of tanda.ids) {
+      for (const c of plan.value.cuentas) {
+        const clave = k(empleadoId, c.id, tanda.concepto)
+        // Se mandan todas las celdas tocadas o con valor (monto 0 borra en el backend).
+        if (montos.value[clave] !== undefined || pagos.value[clave]) {
+          celdas.push({
+            empleadoId, cuentaId: c.id, concepto: tanda.concepto,
+            monto: num(montos.value[clave]), pagado: !!pagos.value[clave],
+          })
+        }
       }
     }
   }
@@ -113,12 +154,19 @@ const mesQueSePaga = computed(() => {
 /** Export CSV de la matriz del período (mejora §10.8). */
 function exportarCsv(): void {
   if (!plan.value) return
-  const cols = ['Empleado', 'Sueldo del mes', ...plan.value.cuentas.map(c => c.nombre), 'Asignado', 'Falta']
-  const filas = plan.value.empleados.map(e => [
-    e.nombre, e.sueldoDelMes,
+  const cols = ['Empleado', 'Concepto', 'A pagar', ...plan.value.cuentas.map(c => c.nombre), 'Asignado', 'Falta']
+  const filas: Array<Array<string | number>> = plan.value.empleados.map(e => [
+    e.nombre, 'Sueldo', e.sueldoDelMes,
     ...plan.value!.cuentas.map(c => num(montos.value[k(e.id, c.id)]) || ''),
     asignadoFila(e.id), faltaFila(e.id),
   ])
+  for (const a of filasAguinaldo.value) {
+    filas.push([
+      a.nombre, a.proporcional ? 'Aguinaldo (proporcional)' : 'Aguinaldo', a.monto,
+      ...plan.value!.cuentas.map(c => num(montos.value[k(a.id, c.id, 'aguinaldo')]) || ''),
+      asignadoFila(a.id, 'aguinaldo'), faltaAguinaldo(a.id),
+    ])
+  }
   descargarCsv(`planificacion-${periodo.value.anio}-${String(periodo.value.mes).padStart(2, '0')}`, cols, filas)
 }
 
@@ -141,7 +189,7 @@ onIonViewWillEnter(() => { if (loadedOnce) void load() })
           <div>
             <h1 class="text-xl font-semibold tracking-tight text-ink">Planificación de pagos</h1>
             <p class="mt-0.5 text-sm text-ink-soft">
-              Sueldos de {{ MESES[periodo.mes - 1] }} {{ periodo.anio }} — se abonan en {{ mesQueSePaga }}.
+              Sueldos de {{ MESES[periodo.mes - 1] }} {{ periodo.anio }} — se abonan en {{ mesQueSePaga }}<template v-if="hayAguinaldo">, junto con el aguinaldo</template>.
             </p>
           </div>
           <div class="flex flex-wrap items-center justify-end gap-2">
@@ -254,11 +302,66 @@ onIonViewWillEnter(() => { if (loadedOnce) void load() })
                     {{ fmtMoneda(faltaFila(e.id)) }}
                   </td>
                 </tr>
+
+                <!-- Aguinaldo (SAC): solo en los períodos de mayo y noviembre -->
+                <template v-if="hayAguinaldo">
+                  <tr class="fila-grupo">
+                    <td :colspan="plan.cuentas.length + 4" class="text-left">
+                      <span class="text-2xs font-semibold uppercase tracking-wide text-accent-ink">
+                        Aguinaldo (SAC) · {{ plan.aguinaldo.semestre }}º semestre
+                      </span>
+                      <span class="text-2xs text-ink-faint ml-2">
+                        se paga en {{ MESES[(plan.aguinaldo.mesPago ?? 1) - 1] }}, junto con estos sueldos
+                      </span>
+                    </td>
+                  </tr>
+
+                  <tr v-if="!filasAguinaldo.length">
+                    <td :colspan="plan.cuentas.length + 4" class="text-left">
+                      <span class="text-xs text-ink-faint">
+                        Ningún empleado está marcado como que cobra aguinaldo. Se marca en la ficha, en Empleados.
+                      </span>
+                    </td>
+                  </tr>
+
+                  <tr v-for="a in filasAguinaldo" :key="`ag-${a.id}`">
+                    <td class="col-nombre text-ink text-[13px]">
+                      {{ a.nombre }}
+                      <span v-if="a.proporcional" class="ds-badge-warn ml-1 align-middle">proporcional</span>
+                    </td>
+                    <td class="tnum text-ink-soft text-xs" :title="detalleBase(a)">{{ fmtMoneda(a.monto) }}</td>
+                    <td v-for="c in plan.cuentas" :key="c.id" :class="{ 'celda-pagada': pagos[k(a.id, c.id, 'aguinaldo')] }">
+                      <div class="flex items-center gap-1">
+                        <input
+                          v-model="montos[k(a.id, c.id, 'aguinaldo')]"
+                          class="celda-input"
+                          type="number" min="0" step="1"
+                          :readonly="!puedeEditar"
+                          :aria-label="`Aguinaldo de ${a.nombre} en ${c.nombre}`"
+                          @input="programarGuardado"
+                        />
+                        <input
+                          v-model="pagos[k(a.id, c.id, 'aguinaldo')]"
+                          type="checkbox"
+                          class="accent-[#0F7660] shrink-0"
+                          :disabled="!puedeEditar"
+                          :title="pagos[k(a.id, c.id, 'aguinaldo')] ? 'Pagado' : 'Marcar pagado'"
+                          :aria-label="`Aguinaldo pagado: ${a.nombre} en ${c.nombre}`"
+                          @change="programarGuardado"
+                        />
+                      </div>
+                    </td>
+                    <td class="tnum text-xs text-ink">{{ fmtMoneda(asignadoFila(a.id, 'aguinaldo')) }}</td>
+                    <td class="tnum text-xs font-medium" :class="claseFalta(faltaAguinaldo(a.id))">
+                      {{ fmtMoneda(faltaAguinaldo(a.id)) }}
+                    </td>
+                  </tr>
+                </template>
               </tbody>
               <tfoot>
                 <tr>
                   <td class="col-nombre text-2xs font-medium uppercase tracking-wide text-ink-faint">Totales</td>
-                  <td class="tnum text-xs text-ink-soft">{{ fmtMoneda(plan.empleados.reduce((a, e) => a + e.sueldoDelMes, 0)) }}</td>
+                  <td class="tnum text-xs text-ink-soft">{{ fmtMoneda(plan.empleados.reduce((a, e) => a + e.sueldoDelMes, 0) + totalAguinaldo) }}</td>
                   <td v-for="c in plan.cuentas" :key="c.id" class="tnum text-xs font-medium text-ink">{{ fmtMoneda(totalColumna(c.id)) }}</td>
                   <td class="tnum text-xs font-semibold text-accent-ink">{{ fmtMoneda(granTotal) }}</td>
                   <td></td>
@@ -269,6 +372,10 @@ onIonViewWillEnter(() => { if (loadedOnce) void load() })
 
           <p class="text-2xs text-ink-faint mt-2">
             Los cambios se guardan solos. Un monto en 0 borra la celda; la fecha de pago se fija al marcar «pagado» y se conserva.
+            <template v-if="hayAguinaldo">
+              El aguinaldo es la mitad de la mejor remuneración del semestre (LCT art. 121), prorrateada por antigüedad;
+              pasá el mouse por el monto para ver de dónde sale. Es una referencia: lo que se paga es lo que cargues en las celdas.
+            </template>
           </p>
         </template>
       </div>
@@ -294,6 +401,10 @@ onIonViewWillEnter(() => { if (loadedOnce) void load() })
 .plan-table tfoot td { border-bottom: none; border-top: 1px solid rgb(var(--s-line)); }
 .col-nombre { min-width: 150px; text-align: left !important; padding-left: 12px !important; }
 .fila-meta td { background: rgb(var(--s-surface-2) / 0.35); height: 36px; }
+.fila-grupo td {
+  background: rgb(var(--s-surface-2) / 0.6); height: 32px;
+  border-top: 1px solid rgb(var(--s-line)); padding-left: 12px !important;
+}
 
 .celda-input {
   width: 96px; height: 28px; padding: 0 6px;

@@ -46,6 +46,8 @@ export interface FichaEmpleado extends Omit<EmpleadoRow, 'vacaciones'> {
   cuParentesco?: string | null
   observaciones?: string | null
   vacDiasAnuales: number
+  /** Si cobra aguinaldo (SAC). Lo decide la empresa; no se deriva de la categoría. */
+  generaAguinaldo: boolean
   sueldo: number
   vacaciones?: VacacionesEstado | { aplica: false }
   archivos?: Array<{ id: number; descripcion: string; nombreOriginal: string; mime: string; size: number; fecha: string; usuario?: string | null }>

@@ -26,6 +26,7 @@ const camposFicha = [
     body('observaciones').optional({ nullable: true, checkFalsy: true }).isString().trim(),
     body('categoria').optional().isIn(CATEGORIAS_EMPLEADO).withMessage('Categoría inválida'),
     body('vacDiasAnuales').optional().isInt({ min: 0 }).toInt(),
+    body('generaAguinaldo').optional().isBoolean().toBoolean(),
     body('areas').optional().isArray(),
     body('areas.*').isInt({ min: 1 })
 ];

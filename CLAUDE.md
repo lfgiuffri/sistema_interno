@@ -466,6 +466,45 @@ ninguno — por eso los dos bugs llegaron a producción.
   cuentas. Frontend: EmpleadosPage/Ficha/Form, SueldosPage (inline + % + historial),
   AumentosPage (líneas dinámicas + preview con aviso de pisados), PlanificacionPage
   (autoguardado con estado visible + semáforos), CuentasPage (CatalogoPage con `capPrefix`).
+  **Aguinaldo (SAC)** (2026-12-17, migración `0026`): vive DENTRO de la planificación, no en una
+  pantalla aparte. La clave es que el período de la planificación es el mes que se **devenga** y
+  se abona al siguiente, así que el aguinaldo —que se cobra a mediados de junio y de diciembre—
+  cae en los períodos de **mayo** y **noviembre**, que son justo los que se están pagando esos
+  meses. Eso hace que la base y el pago queden en el MISMO período: no hay que cruzar meses, y
+  `sueldoDelMes` de ese período ya es el sueldo del mes anterior al cobro. Sale de las mismas
+  cuentas y del mismo «disponible», y por eso va en la misma tabla: separarlo obligaría a sumar
+  dos pantallas de cabeza para saber si la plata alcanza, que es lo que esta pantalla resuelve.
+  ⚠️ **La base es la MEJOR remuneración del semestre** (LCT art. 121), no la del mes anterior.
+  Con aumentos todos los meses las dos casi coinciden —por eso «la mitad del mes anterior» es la
+  regla que se usa de memoria—, pero cuando no coinciden la mejor es la que manda: medido, un
+  aumento cargado en diciembre mueve la base ~100k por persona. Se recorre el semestre con
+  **`salarioEnMesPuro`**, la misma función que usa toda la app, en vez de mirar
+  `sueldo_actualizaciones` a mano: sus reglas (último registro con fecha <= FIN de mes, desempate
+  fecha DESC / id DESC, extensión hacia atrás con el primer valor) no son obvias y
+  reimplementarlas daría un número distinto al de la pantalla de Sueldos para el mismo mes.
+  Se **prorratea por días** cuando el `fechaIngreso` cae dentro del semestre (art. 123); sin
+  fecha cargada se asume el semestre completo, que es lo que pasa con cualquiera que ya venía
+  trabajando — prorratear a 0 por un dato que falta sería peor que de más.
+  ⚠️ **Quién cobra es `empleados.generaAguinaldo`, NO la categoría.** La ley lo obliga por
+  relación de dependencia, pero acá un socio puede cobrarlo igual y un monotributista puede no
+  cobrarlo: es una decisión de la empresa y tiene que poder cambiarse sin tocar código. La
+  migración lo enciende para los de **Relación de dependencia** (así la pantalla no arranca
+  vacía) y el resto se marca a mano desde la ficha. ⚠️ Nace en **false**, y el PUT de empleados
+  es REEMPLAZO: una edición por API que no mande el campo lo apaga. El formulario y el catálogo
+  del MCP lo mandan siempre; el catálogo lo avisa en la descripción. De paso se tapó el mismo
+  agujero que ya tenía `vacDiasAnuales`, que `empleados_editar` no declaraba y por lo tanto
+  **reseteaba las vacaciones a 14** en cada edición por el MCP.
+  ⚠️ **El monto es una REFERENCIA calculada, igual que `sueldoDelMes`** — no se persiste ni hay
+  override. Lo que se guarda son las celdas por cuenta y el «falta» compara una cosa contra la
+  otra: si hay que pagar otra cifra, la diferencia queda A LA VISTA en vez de esconderse en un
+  número editado que nadie sabe por qué no coincide.
+  ⚠️ **`sueldo_pagos.concepto`** (`sueldo` | `aguinaldo`) con la clave única ampliada a
+  `(empleado, cuenta, año, mes, concepto)`: los dos se pagan de la MISMA cuenta en el mismo
+  período, así que sin el discriminador uno pisaba al otro. Una celda sin concepto es `sueldo`,
+  así que la PWA cacheada sigue guardando bien en vez de recibir un 422; una celda de aguinaldo
+  en un período que no lo devenga se descarta. Tests **M16.9-13**, los tres centrales
+  verificados rompiendo la regla a propósito (base, prorrateo y concepto), y la suite entera
+  corrida también con `DBDRIVER=mysql`.
 - ✅ **Fase 6** — dashboard completo + notificaciones + mejoras: `estadisticas.service.js`
   en el módulo dashboard (serie mensual abonos vs proyectos del año, por servicio top 7 +
   "Otros", por área con cubeta "Sin área" — cobrado CONGELADO, mismo año para los 3

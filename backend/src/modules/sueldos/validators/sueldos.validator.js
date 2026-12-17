@@ -1,5 +1,6 @@
 import { body, param, query } from 'express-validator';
 import { validator } from '../../../kernel/index.js';
+import { CONCEPTOS_PAGO } from '../models/SueldoPago.js';
 
 export const validateEmpleadoId = [
     param('empleadoId').isInt({ min: 1 }),
@@ -46,6 +47,9 @@ export const validatePlanificacionSave = [
     body('celdas').isArray(),
     body('celdas.*.empleadoId').isInt({ min: 1 }),
     body('celdas.*.cuentaId').isInt({ min: 1 }),
+    // Opcional: una celda sin concepto es 'sueldo'. Así un cliente viejo (la PWA cacheada)
+    // sigue guardando bien en vez de recibir un 422 por un campo que no sabe que existe.
+    body('celdas.*.concepto').optional().isIn(CONCEPTOS_PAGO).withMessage('Concepto inválido'),
     body('celdas.*.monto').isFloat({ min: 0 }),
     body('celdas.*.pagado').isBoolean().toBoolean(),
     body('disponibles').isArray(),

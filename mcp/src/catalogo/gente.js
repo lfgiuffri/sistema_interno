@@ -61,6 +61,7 @@ export default [
             areas: { type: 'array', items: { type: 'integer' }, description: 'Ids de áreas. Reemplazan por completo las anteriores.' },
             cargasFamiliares: { type: 'integer', description: 'Cantidad de cargas de familia.' },
             vacDiasAnuales: { type: 'integer', description: 'Días de vacaciones por año, si pisa el default de la categoría.' },
+            generaAguinaldo: { type: 'boolean', description: 'Si cobra aguinaldo (SAC). Aparece en la planificación de mayo y noviembre, que se pagan en junio y diciembre. No se deriva de la categoría: lo decide la empresa.' },
             observaciones: texto('Notas.')
         },
         requeridos: ['nombre']
@@ -87,6 +88,8 @@ export default [
             categoria: texto('Categoría.'),
             areas: { type: 'array', items: { type: 'integer' }, description: 'Ids de áreas — REEMPLAZAN la lista entera.' },
             cargasFamiliares: { type: 'integer', description: 'Cargas de familia.' },
+            vacDiasAnuales: { type: 'integer', description: 'Días de vacaciones por año. ⚠️ Si no lo mandás vuelve a 14: el PUT es reemplazo completo.' },
+            generaAguinaldo: { type: 'boolean', description: 'Si cobra aguinaldo (SAC). ⚠️ Si no lo mandás queda en false: el PUT es reemplazo completo.' },
             observaciones: texto('Notas.')
         },
         requeridos: ['id', 'nombre']

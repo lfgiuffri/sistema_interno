@@ -27,7 +27,7 @@ const form = ref({
   telefono: '', email: '', estadoCivil: '', cargasFamiliares: '',
   cuNombre: '', cuTelefono: '', cuParentesco: '',
   fechaIngreso: '', observaciones: '',
-  categoria: 'Relación de dependencia', vacDiasAnuales: 14,
+  categoria: 'Relación de dependencia', vacDiasAnuales: 14, generaAguinaldo: true,
 })
 const areasSel = ref<Set<number>>(new Set())
 const areas = ref<Array<{ id: number; nombre: string }>>([])
@@ -54,6 +54,7 @@ async function loadEmpleado(): Promise<void> {
     cuNombre: ficha.cuNombre ?? '', cuTelefono: ficha.cuTelefono ?? '', cuParentesco: ficha.cuParentesco ?? '',
     fechaIngreso: ficha.fechaIngreso ?? '', observaciones: ficha.observaciones ?? '',
     categoria: ficha.categoria, vacDiasAnuales: ficha.vacDiasAnuales,
+    generaAguinaldo: !!ficha.generaAguinaldo,
   }
   areasSel.value = new Set(ficha.areas.map(a => a.id))
 }
@@ -195,6 +196,17 @@ onMounted(async () => {
               </div>
             </div>
             <p v-if="esFreelance" class="ds-hint">Freelance no genera vacaciones (la config se conserva por si cambia de categoría).</p>
+
+            <div>
+              <label class="flex items-center gap-2 cursor-pointer select-none">
+                <input v-model="form.generaAguinaldo" type="checkbox" class="accent-[#0F7660]" />
+                <span class="text-sm text-ink">Cobra aguinaldo (SAC)</span>
+              </label>
+              <p class="ds-hint">
+                Aparece en la planificación de mayo y noviembre, que se pagan en junio y diciembre.
+                La ley lo obliga por relación de dependencia, pero acá lo decide la empresa caso por caso.
+              </p>
+            </div>
 
             <div>
               <span class="ds-label">Áreas</span>

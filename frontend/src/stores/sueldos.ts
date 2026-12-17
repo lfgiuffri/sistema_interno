@@ -35,14 +35,32 @@ export interface PreviewAumentos {
   pisados: Array<{ empleadoId: number; nombre: string; fecha: string; sueldoNuevo: number; tipo: string }>
 }
 
+/** Qué paga una celda de la planificación. */
+export type ConceptoPago = 'sueldo' | 'aguinaldo'
+
+/** Fila del bloque de aguinaldo: el monto es una REFERENCIA calculada, igual que `sueldoDelMes`. */
+export interface FilaAguinaldo {
+  id: number
+  nombre: string
+  monto: number
+  sueldoBase: number
+  mesBase: number
+  semestre: number
+  proporcional: boolean
+  dias: number
+  diasSemestre: number
+}
+
 export interface Planificacion {
   anio: number
   mes: number
   anios: number[]
   empleados: Array<{ id: number; nombre: string; sueldoDelMes: number }>
   cuentas: Array<{ id: number; nombre: string }>
-  celdas: Array<{ empleadoId: number; cuentaId: number; monto: number; pagado: boolean; fechaPago?: string | null }>
+  celdas: Array<{ empleadoId: number; cuentaId: number; concepto: ConceptoPago; monto: number; pagado: boolean; fechaPago?: string | null }>
   disponibles: Array<{ cuentaId: number; monto: number }>
+  /** Solo en los períodos de mayo y noviembre, que se cobran en junio y diciembre. */
+  aguinaldo: { aplica: boolean; semestre: number | null; mesPago: number | null; empleados: FilaAguinaldo[] }
 }
 
 type Result = { ok: boolean; message: string; data?: unknown }

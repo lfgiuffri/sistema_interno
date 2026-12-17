@@ -114,6 +114,10 @@ const normalizarFicha = (data) => {
     limpio.fechaIngreso = data.fechaIngreso || null;
     limpio.categoria = categoria;
     limpio.vacDiasAnuales = Math.max(0, Math.trunc(Number(data.vacDiasAnuales ?? 14)) || 0);
+    // Como el resto de la ficha, el PUT es REEMPLAZO: lo que no venga queda en false. El
+    // formulario y el catálogo del MCP lo mandan siempre, por eso acá no hace falta un
+    // tratamiento especial — pero ojo al llamar la API a mano sin leer la ficha primero.
+    limpio.generaAguinaldo = !!data.generaAguinaldo;
     return limpio;
 };
 

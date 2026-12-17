@@ -39,6 +39,10 @@ export const defineEmpleadoModel = (db) => {
         fechaIngreso: { type: DataTypes.DATEONLY, allowNull: true },
         observaciones: { type: DataTypes.TEXT, allowNull: true },
         categoria: { type: DataTypes.ENUM(...CATEGORIAS_EMPLEADO), allowNull: false, defaultValue: 'Relación de dependencia' },
+        // Si cobra aguinaldo (SAC). NO se deriva de `categoria`: la ley lo obliga por relación
+        // de dependencia, pero un socio puede cobrarlo igual y un monotributista puede no
+        // cobrarlo — es una decisión de la empresa, no una propiedad del tipo de contrato.
+        generaAguinaldo: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: false },
         // Días de vacaciones por año (default 14, como el legado). Se conserva aunque sea
         // Freelance (volver de Freelance no pierde la config).
         vacDiasAnuales: { type: DataTypes.INTEGER, allowNull: false, defaultValue: 14 },

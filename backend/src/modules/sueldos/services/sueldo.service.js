@@ -83,6 +83,104 @@ export const salarioEnMes = async (models, empleado, anio, mes, t = null) => {
     return salarioEnMesPuro(historial, empleado.sueldo, anio, mes);
 };
 
+// ─────────────────────────── Aguinaldo (SAC) ───────────────────────────
+
+/**
+ * Períodos de la planificación que devengan aguinaldo → semestre que se liquida.
+ *
+ * El período de la planificación es el mes que se DEVENGA y se abona al siguiente, así que
+ * el aguinaldo —que se cobra a mediados de junio y de diciembre— cae en los períodos de
+ * **mayo** y **noviembre**. Esto es lo que permite que el aguinaldo viva en la misma matriz
+ * que el sueldo: la base y el pago quedan en el mismo período, sin cruzar meses.
+ */
+export const MESES_AGUINALDO = { 5: 1, 11: 2 };
+
+/**
+ * Rango del semestre que liquida un período de aguinaldo.
+ * @param {number} anio - Año del período.
+ * @param {number} mes - Mes del período (1-12).
+ * @returns {{semestre: number, desde: string, hasta: string, meses: number[], mesPago: number}|null} Null si el período no devenga aguinaldo.
+ */
+export const semestreAguinaldo = (anio, mes) => {
+    const semestre = MESES_AGUINALDO[Number(mes)];
+    if (!semestre) return null;
+    const meses = semestre === 1 ? [1, 2, 3, 4, 5, 6] : [7, 8, 9, 10, 11, 12];
+    return {
+        semestre,
+        meses,
+        desde: `${anio}-${semestre === 1 ? '01-01' : '07-01'}`,
+        hasta: semestre === 1 ? `${anio}-06-30` : `${anio}-12-31`,
+        mesPago: semestre === 1 ? 6 : 12
+    };
+};
+
+/** Días entre dos ISO inclusive. */
+const diasInclusive = (desde, hasta) =>
+    Math.round((Date.parse(`${hasta}T00:00:00Z`) - Date.parse(`${desde}T00:00:00Z`)) / 86400000) + 1;
+
+/**
+ * Proporción del aguinaldo que corresponde según la antigüedad en el semestre.
+ *
+ * El SAC es proporcional al tiempo trabajado (LCT art. 123): quien entró a mitad del
+ * semestre cobra la parte que le toca, no medio sueldo entero. Se mide en DÍAS y no en
+ * meses porque un ingreso el 20 no es un mes trabajado.
+ *
+ * @param {string|null} fechaIngreso - Fecha de ingreso del empleado (ISO) o null.
+ * @param {{desde: string, hasta: string}} rango - Semestre liquidado.
+ * @returns {{ratio: number, dias: number, diasSemestre: number}} Proporción (1 = semestre completo).
+ */
+export const proporcionAguinaldo = (fechaIngreso, rango) => {
+    const diasSemestre = diasInclusive(rango.desde, rango.hasta);
+    const ingreso = fechaIngreso ? String(fechaIngreso).slice(0, 10) : null;
+    // Sin fecha de ingreso cargada no se puede prorratear: se asume el semestre completo, que
+    // es lo que pasa con cualquiera que ya venía trabajando. Prorratear a 0 por un dato que
+    // falta sería peor que de más.
+    if (!ingreso || ingreso <= rango.desde) return { ratio: 1, dias: diasSemestre, diasSemestre };
+    if (ingreso > rango.hasta) return { ratio: 0, dias: 0, diasSemestre };
+    const dias = diasInclusive(ingreso, rango.hasta);
+    return { ratio: dias / diasSemestre, dias, diasSemestre };
+};
+
+/**
+ * Monto de aguinaldo de un empleado para un período, como FUNCIÓN PURA.
+ *
+ * Base = la MEJOR remuneración mensual del semestre (LCT art. 121), no la del mes anterior:
+ * con aumentos mensuales las dos casi coinciden, pero cuando no, la mejor es la que manda.
+ * Se recorre el semestre con `salarioEnMesPuro` —la misma función que usa toda la app— en
+ * vez de mirar `sueldo_actualizaciones` a mano: sus reglas (vale el último registro con
+ * fecha <= FIN de mes, desempate fecha DESC / id DESC, extensión hacia atrás con el primer
+ * valor) no son obvias y reimplementarlas daría un número distinto al de la pantalla de
+ * Sueldos para el mismo mes.
+ *
+ * @param {object[]} historial - Actualizaciones del empleado.
+ * @param {number} sueldoActual - Cache `empleados.sueldo`.
+ * @param {string|null} fechaIngreso - Ingreso, para el prorrateo.
+ * @param {number} anio - Año del período.
+ * @param {number} mes - Mes del período (debe devengar aguinaldo).
+ * @returns {object|null} { monto, sueldoBase, mesBase, proporcional, dias, diasSemestre, semestre } o null.
+ */
+export const aguinaldoDeEmpleado = (historial, sueldoActual, fechaIngreso, anio, mes) => {
+    const rango = semestreAguinaldo(anio, mes);
+    if (!rango) return null;
+
+    let sueldoBase = 0, mesBase = rango.meses[0];
+    for (const m of rango.meses) {
+        const sueldo = salarioEnMesPuro(historial, sueldoActual, anio, m);
+        if (sueldo > sueldoBase) { sueldoBase = sueldo; mesBase = m; }
+    }
+
+    const prop = proporcionAguinaldo(fechaIngreso, rango);
+    return {
+        semestre: rango.semestre,
+        sueldoBase,
+        mesBase,
+        monto: redondear((sueldoBase / 2) * prop.ratio),
+        proporcional: prop.ratio < 1,
+        dias: prop.dias,
+        diasSemestre: prop.diasSemestre
+    };
+};
+
 /**
  * Historiales por empleado en UNA query (para listados sin N+1).
  * @param {object} models - Modelos de la app.
@@ -461,10 +559,14 @@ export const aplicarAumentos = async (models, input, userId) => {
 /**
  * Datos de la planificación de un período (default: MES ANTERIOR — los sueldos de un
  * mes se abonan al mes siguiente).
+ *
+ * En los períodos de **mayo** y **noviembre** suma el bloque de **aguinaldo**: son los que se
+ * cobran en junio y diciembre, que es cuando se paga el SAC. Sale de las mismas cuentas y del
+ * mismo «disponible», por eso viaja en la misma respuesta y no en un endpoint aparte.
  * @param {object} models - Modelos de la app.
  * @param {number} [anio] - Año pedido.
  * @param {number} [mes] - Mes pedido.
- * @returns {Promise<object>} { anio, mes, anios, empleados, cuentas, celdas, disponibles }.
+ * @returns {Promise<object>} { anio, mes, anios, empleados, cuentas, celdas, disponibles, aguinaldo }.
  */
 export const getPlanificacion = async (models, anio, mes) => {
     const { Empleado, CuentaPago, SueldoPago, CuentaDisponible } = models;
@@ -505,18 +607,52 @@ export const getPlanificacion = async (models, anio, mes) => {
         cuentas: cuentas.map(c => ({ id: c.id, nombre: c.nombre })),
         celdas: pagos.map(p => ({
             empleadoId: p.empleadoId, cuentaId: p.cuentaId,
+            concepto: p.concepto || 'sueldo',
             monto: Number(p.monto), pagado: !!p.pagado, fechaPago: p.fechaPago
         })),
-        disponibles: disponibles.map(d => ({ cuentaId: d.cuentaId, monto: Number(d.monto) }))
+        disponibles: disponibles.map(d => ({ cuentaId: d.cuentaId, monto: Number(d.monto) })),
+        aguinaldo: bloqueAguinaldo(empleados, historiales, a, m)
     };
+};
+
+/**
+ * Bloque de aguinaldo del período: quiénes cobran y cuánto.
+ *
+ * Solo los marcados con `generaAguinaldo`. El monto es una REFERENCIA calculada, igual que
+ * `sueldoDelMes` para el sueldo: lo que se guarda son las celdas por cuenta, y el «falta» de
+ * la pantalla compara una cosa contra la otra. No hay override persistido a propósito — si
+ * hay que pagar otra cifra, se asigna en las celdas y la diferencia queda a la vista en vez
+ * de esconderse en un número editado.
+ *
+ * @param {object[]} empleados - Empleados activos (raw).
+ * @param {Record<number, object[]>} historiales - empleadoId → actualizaciones.
+ * @param {number} anio - Año del período.
+ * @param {number} mes - Mes del período.
+ * @returns {object} { aplica, semestre, mesPago, empleados }.
+ */
+const bloqueAguinaldo = (empleados, historiales, anio, mes) => {
+    const rango = semestreAguinaldo(anio, mes);
+    if (!rango) return { aplica: false, semestre: null, mesPago: null, empleados: [] };
+
+    const filas = [];
+    for (const e of empleados) {
+        if (!e.generaAguinaldo) continue;
+        const calc = aguinaldoDeEmpleado(historiales[e.id] || [], e.sueldo, e.fechaIngreso, anio, mes);
+        filas.push({ id: e.id, nombre: e.nombre, ...calc });
+    }
+    return { aplica: true, semestre: rango.semestre, mesPago: rango.mesPago, empleados: filas };
 };
 
 /**
  * Guarda la planificación de un período: reemplazo completo de la matriz (activos ×
  * cuentas activas). `fechaPago` se conserva mientras siga pagado (regla del legado);
  * monto 0 borra la celda.
+ *
+ * Cada celda lleva su `concepto` (`sueldo` | `aguinaldo`): son dos pagos distintos de la
+ * misma cuenta y el mismo período, y la clave única los separa. Una celda sin concepto es
+ * `sueldo`, así que un cliente viejo —la PWA cacheada, por ejemplo— sigue guardando bien.
  * @param {object} models - Modelos de la app.
- * @param {object} input - { anio, mes, celdas: [{empleadoId, cuentaId, monto, pagado}], disponibles: [{cuentaId, monto}] }.
+ * @param {object} input - { anio, mes, celdas: [{empleadoId, cuentaId, concepto, monto, pagado}], disponibles: [{cuentaId, monto}] }.
  * @returns {Promise<void>}
  */
 export const savePlanificacion = async (models, input) => {
@@ -533,23 +669,33 @@ export const savePlanificacion = async (models, input) => {
     await SueldoPago.sequelize.transaction(async (t) => {
         // Snapshot previo: conserva fechaPago de lo que siga pagado.
         const previas = await SueldoPago.findAll({ where: { anio, mes }, raw: true, transaction: t });
-        const fechaPrevia = Object.fromEntries(previas.map(p => [`${p.empleadoId}:${p.cuentaId}`, p.fechaPago]));
+        const fechaPrevia = Object.fromEntries(
+            previas.map(p => [`${p.empleadoId}:${p.cuentaId}:${p.concepto || 'sueldo'}`, p.fechaPago])
+        );
+        // Un período que no devenga aguinaldo no puede recibir celdas de aguinaldo: sería una
+        // fila que después no muestra ninguna pantalla y nadie vuelve a encontrar.
+        const devengaAguinaldo = !!semestreAguinaldo(anio, mes);
 
         for (const celda of (input.celdas || [])) {
             const empleadoId = Number(celda.empleadoId), cuentaId = Number(celda.cuentaId);
             // Solo empleados activos y cuentas activas (regla del legado).
             if (!empSet.has(empleadoId) || !ctaSet.has(cuentaId)) continue;
+            const concepto = celda.concepto === 'aguinaldo' ? 'aguinaldo' : 'sueldo';
+            if (concepto === 'aguinaldo' && !devengaAguinaldo) continue;
             const monto = Math.max(0, redondear(Number(celda.monto) || 0));
             const pagado = !!celda.pagado;
+            const clave = { empleadoId, cuentaId, anio, mes, concepto };
 
             if (monto > 0) {
-                const fechaPago = pagado ? (fechaPrevia[`${empleadoId}:${cuentaId}`] || hoyIso()) : null;
-                const existente = await SueldoPago.findOne({ where: { empleadoId, cuentaId, anio, mes }, transaction: t });
+                const fechaPago = pagado
+                    ? (fechaPrevia[`${empleadoId}:${cuentaId}:${concepto}`] || hoyIso())
+                    : null;
+                const existente = await SueldoPago.findOne({ where: clave, transaction: t });
                 if (existente) await existente.update({ monto, pagado, fechaPago }, { transaction: t });
-                else await SueldoPago.create({ empleadoId, cuentaId, anio, mes, monto, pagado, fechaPago }, { transaction: t });
+                else await SueldoPago.create({ ...clave, monto, pagado, fechaPago }, { transaction: t });
             } else {
                 // Monto 0 → se borra la celda (y su fechaPago, a propósito).
-                await SueldoPago.destroy({ where: { empleadoId, cuentaId, anio, mes }, transaction: t });
+                await SueldoPago.destroy({ where: clave, transaction: t });
             }
         }
 
