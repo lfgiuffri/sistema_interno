@@ -22,7 +22,19 @@ Hay dos modos según quién administre el VPS:
 | TCP responde | Diagnóstico del aviso |
 |---|---|
 | No | «Sin reporte del agente … y tampoco responde en el puerto N» → el servidor está caído |
-| Sí | «El servidor responde …, pero el agente no reporta» → probablemente se detuvo el servicio del agente |
+| Sí | «El servidor responde …, pero el agente no reporta desde `<fecha>`» → la máquina está viva y el problema es del agente: el aviso manda a `journalctl -u sistema-interno-agente -n 30` |
+
+⚠️ **El aviso NO afirma que el servicio esté detenido** (2026-12-17). Lo decía, y el caso real
+más común es el contrario: el servicio corriendo y **fallando en cada corrida** — el que
+motivó el cambio fueron dos VPS cuyo timer disparaba puntual cada minuto y moría siempre en
+el mismo `curl: (28)`. Afirmar «se detuvo» manda a arrancar un servicio que ya está arrancado
+y a no mirar el único lugar donde estaba el motivo, que es su log.
+
+⚠️ **El detalle lleva la FECHA del último reporte, no «hace más de N minutos»** (2026-12-17).
+El detalle se congela al abrir el incidente, así que una duración relativa envejece mal: esos
+dos servidores llevaban **cinco horas** mudos y su aviso seguía diciendo «hace más de 5
+minuto(s)», que era el UMBRAL y no lo transcurrido. El umbral sigue a la vista, pero
+etiquetado. Una marca absoluta sigue siendo cierta cuando alguien la lee al otro día.
 
 ## El agente
 
@@ -66,9 +78,59 @@ unshare -rm bash -c 'mount -o remount,ro,bind /tmp; AGENTE_CONFIG=/etc/sistema-i
 |---|---|
 | `cannot create temp file for here-document` / `Read-only file system` | Agente viejo (anterior a 2026-08-14) con el unit endurecido. **Reinstalá el agente** (el instalador es idempotente). |
 | `ERROR HTTP 401` | El token no coincide con el del servidor en la app: regenerá el token desde la llave del listado y reinstalá. |
-| `ERROR HTTP 000 — curl: (6) Could not resolve host` | DNS del VPS o `API_URL` mal escrita en `/etc/sistema-interno-agente.env`. |
+| `ERROR HTTP 000 — curl: (6) Could not resolve host` | **No hay resolver, o el nombre no existe.** DNS del VPS sin configurar o `API_URL` mal escrita en `/etc/sistema-interno-agente.env`. |
+| `ERROR HTTP 000 — curl: (28) Resolving timed out` | **Hay resolver configurado y no contesta.** NO es lo mismo que el `(6)`: el nombre y la `API_URL` están bien, y revisarlos manda a buscar donde no es. Mirá `/etc/resolv.conf` y probá cada `nameserver` con `dig +short <host> @<ip>`; si uno de afuera (`@8.8.8.8`) resuelve al instante, el DNS del proveedor se cayó. **Afecta a todo el VPS, no solo al agente**: FullGlass tampoco puede llamar a pasarelas de pago, APIs de terceros ni mandar mail — y el monitoreo de sitios no lo ve, porque el sitio responde igual. Ver abajo. |
 | `ERROR HTTP 000 — curl: (7) Failed to connect` | El VPS no llega a la app (firewall de salida, app caída). |
 | `ERROR HTTP 404` | `API_URL` sin el `/api` final. |
+
+### Cuando el VPS se queda sin DNS (2026-12-17)
+
+Caso real: dos servidores callados **5 h 36 min**, con el timer disparando puntual cada minuto
+y el servicio muriendo siempre en `curl: (28) Resolving timed out after 20000 milliseconds`.
+Los dos enmudecieron con **46 segundos de diferencia** —causa común— y sus sitios seguían
+respondiendo 2xx, así que el monitoreo de sitios no vio nada: **el único síntoma visible fue
+el agente**. Esa es la función que cumple acá el heartbeat y que un chequeo HTTP no cubre.
+
+Diagnóstico, en orden:
+
+```bash
+systemctl status sistema-interno-agente.timer      # ¿dispara? (enabled/active, "Trigger: in Xs")
+journalctl -u sistema-interno-agente -n 30         # ¿por qué falla? ← el dato está acá
+cat /etc/resolv.conf                               # ¿qué resolvers tiene?
+dig +short sys.positivemedia.com.ar @<cada-ip>     # ¿contesta alguno?
+dig +short sys.positivemedia.com.ar @8.8.8.8       # control desde afuera
+```
+
+Si los del proveedor cuelgan y el de afuera resuelve al instante, el arreglo es escribir
+resolvers que anden:
+
+```bash
+cp /etc/resolv.conf /root/resolv.conf.bak
+printf 'nameserver 1.1.1.1\nnameserver 8.8.8.8\nnameserver <el-del-proveedor>\n' > /etc/resolv.conf
+systemctl start sistema-interno-agente             # verificar en el acto
+```
+
+⚠️ **Solo TRES `nameserver`.** glibc lee hasta `MAXNS` (3) y **descarta el cuarto en silencio**:
+una lista de cinco da la falsa impresión de redundancia que no existe.
+
+⚠️ **No asumas que `resolvconf` sigue manejando el archivo.** En estos dos VPS
+`/etc/resolv.conf` era un **archivo plano**, no el symlink a `/run/resolvconf/resolv.conf` —
+alguien lo congeló (mismo tamaño y misma fecha en los dos). Ahí el camino de manual
+—`/etc/resolvconf/resolv.conf.d/head` + `resolvconf -u`— **no hace nada**: avisa
+`Warning: /etc/resolv.conf is not a symbolic link`, regenera el archivo de `/run` que nadie
+lee, y el problema sigue igual. Comprobá primero con `ls -l /etc/resolv.conf`.
+
+⚠️ **Restaurar el symlink NO se hace sobre la marcha.** `/run` es tmpfs: si `resolvconf` no
+corre al arranque, el symlink apunta a la nada y el servidor queda **sin ningún DNS**, que es
+peor que hoy. Chequeá `systemctl is-enabled resolvconf` y dejalo para un momento en que se
+pueda reiniciar y verificar.
+
+**Mirá más allá del agente.** Un VPS sin DNS no resuelve *ningún* host saliente: FullGlass no
+llega a pasarelas de pago, APIs de terceros ni al correo. El reclamo del cliente llega después
+y por otro lado. Si el `(28)` aparece en un servidor con sitios, revisá esas integraciones
+aunque el sitio cargue bien. Y si los resolvers caídos son los que reparte el proveedor por
+DHCP, **toda máquina nueva nace con el mismo problema**: preguntale al proveedor qué pasó.
+
 
 ## Umbrales y alertas
 

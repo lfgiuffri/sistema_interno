@@ -61,6 +61,25 @@ const respondeTcp = (host, puerto) => new Promise((resolve) => {
 });
 
 /**
+ * Formatea el último contacto en hora local, para el detalle de un incidente.
+ *
+ * El detalle se CONGELA al abrir el incidente, así que una duración relativa ("hace más de 5
+ * minutos") envejece mal: se lee horas después y hace creer que el corte recién empieza —
+ * pasó de verdad, con un agente mudo hacía cinco horas cuyo aviso seguía diciendo cinco
+ * minutos (que era el UMBRAL, no lo transcurrido). Una marca absoluta sigue siendo cierta
+ * cuando alguien la lee al otro día.
+ *
+ * @param {Date|string|null} fecha - Último contacto del agente.
+ * @returns {string} Fecha y hora local, o 'nunca' si no reportó jamás.
+ */
+const momentoLocal = (fecha) => {
+    if (!fecha) return 'nunca';
+    return new Date(fecha).toLocaleString('es-AR', {
+        timeZone: process.env.TIMEZONE || 'America/Argentina/Buenos_Aires',
+    });
+};
+
+/**
  * Marca como caídos los servidores con agente que dejaron de reportar.
  * @param {object} models - Modelos de la app.
  * @param {object|null} io - Socket.IO.
@@ -95,9 +114,14 @@ const detectarCaidas = async (models, io) => {
         await servidor.update({ estado: 'offline' });
         await abrirIncidente(models, io, servidor, {
             tipo: 'offline',
+            // Si el puerto responde, la máquina está viva y el problema es del agente — pero
+            // NO se afirma que el servicio esté detenido: el caso real más común es que esté
+            // corriendo y fallando en cada corrida (DNS que no resuelve, token cambiado, la
+            // app inalcanzable). Afirmarlo mandaba a arrancar un servicio ya arrancado en vez
+            // de leer su log, que es donde está el motivo.
             detalle: responde
-                ? `El servidor responde en el puerto ${servidor.puertoChequeo}, pero el agente no reporta hace más de ${minutos} minuto(s): puede estar detenido el servicio del agente.`
-                : `Sin reporte del agente hace más de ${minutos} minuto(s) y tampoco responde en el puerto ${servidor.puertoChequeo}.`,
+                ? `El servidor responde en el puerto ${servidor.puertoChequeo}, pero el agente no reporta desde ${momentoLocal(servidor.ultimoContactoAt)} (umbral: ${minutos} min). El servicio puede estar detenido o fallando en cada corrida: revisá el motivo con «journalctl -u sistema-interno-agente -n 30».`
+                : `Sin reporte del agente desde ${momentoLocal(servidor.ultimoContactoAt)} (umbral: ${minutos} min) y tampoco responde en el puerto ${servidor.puertoChequeo}.`,
         });
     }
 };
