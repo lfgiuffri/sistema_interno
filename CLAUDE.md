@@ -474,10 +474,19 @@ ninguno — por eso los dos bugs llegaron a producción.
   `sueldoDelMes` de ese período ya es el sueldo del mes anterior al cobro. Sale de las mismas
   cuentas y del mismo «disponible», y por eso va en la misma tabla: separarlo obligaría a sumar
   dos pantallas de cabeza para saber si la plata alcanza, que es lo que esta pantalla resuelve.
-  ⚠️ **La base es la MEJOR remuneración del semestre** (LCT art. 121), no la del mes anterior.
-  Con aumentos todos los meses las dos casi coinciden —por eso «la mitad del mes anterior» es la
-  regla que se usa de memoria—, pero cuando no coinciden la mejor es la que manda: medido, un
-  aumento cargado en diciembre mueve la base ~100k por persona. Se recorre el semestre con
+  ⚠️ **La base es la MEJOR remuneración del semestre HASTA EL MES DEL PERÍODO** (LCT art. 121),
+  o sea enero–mayo y julio–**noviembre**, no el semestre completo. Con aumentos todos los meses
+  eso da la mitad del último sueldo —que es «la mitad del mes anterior al cobro», la regla que
+  se usa de memoria— y además protege el caso que esa regla no cubre: si hubo un pico y después
+  una baja, gana el pico. ⚠️ **Tomar el semestre ENTERO estaba mal y llegó a producción**
+  (2026-12-17): los aumentos se cargan con anticipación, así que a mediados de diciembre —cuando
+  se paga el aguinaldo— YA está cargado el sueldo de diciembre, que todavía no se devengó (se
+  cobra en enero). Ese sueldo ganaba siempre y el aguinaldo salía **más que la mitad del último
+  sueldo cobrado**: infló la base **1,86% para TODOS**, y se vio porque Leonel miró su propio
+  número. Lo cubre **M16.14**, verificado volviendo a poner el semestre entero. La ventana de
+  `desde`/`hasta` sigue siendo el semestre COMPLETO a propósito, porque responde otra pregunta
+  —qué fracción trabajó el empleado— y recortarla le daría CERO a quien entró el 1/12.
+  Se recorren esos meses con
   **`salarioEnMesPuro`**, la misma función que usa toda la app, en vez de mirar
   `sueldo_actualizaciones` a mano: sus reglas (último registro con fecha <= FIN de mes, desempate
   fecha DESC / id DESC, extensión hacia atrás con el primer valor) no son obvias y
@@ -502,9 +511,9 @@ ninguno — por eso los dos bugs llegaron a producción.
   `(empleado, cuenta, año, mes, concepto)`: los dos se pagan de la MISMA cuenta en el mismo
   período, así que sin el discriminador uno pisaba al otro. Una celda sin concepto es `sueldo`,
   así que la PWA cacheada sigue guardando bien en vez de recibir un 422; una celda de aguinaldo
-  en un período que no lo devenga se descarta. Tests **M16.9-13**, los tres centrales
-  verificados rompiendo la regla a propósito (base, prorrateo y concepto), y la suite entera
-  corrida también con `DBDRIVER=mysql`.
+  en un período que no lo devenga se descarta. Tests **M16.9-14**, los cuatro centrales
+  verificados rompiendo la regla a propósito (base, ventana, prorrateo y concepto), y la suite
+  entera corrida también con `DBDRIVER=mysql`.
 - ✅ **Fase 6** — dashboard completo + notificaciones + mejoras: `estadisticas.service.js`
   en el módulo dashboard (serie mensual abonos vs proyectos del año, por servicio top 7 +
   "Otros", por área con cubeta "Sin área" — cobrado CONGELADO, mismo año para los 3

@@ -333,7 +333,7 @@ export const buildOpenApiSpec = () => ({
         '/sueldos/aumentos/preview': { post: op('Preview de aumentos multi-mes: matriz + registros que se PISAN', 'Sueldos', auth) },
         '/sueldos/aumentos': { post: op('Aplicar aumentos (trx secuencial; % sobre mes base, no encadenados)', 'Sueldos', auth) },
         '/sueldos/planificacion': {
-            get: op('Matriz empleado × cuenta del período (default: mes anterior). En los períodos de MAYO y NOVIEMBRE suma el bloque `aguinaldo` (SAC), que se cobra en junio y diciembre: sale de las mismas cuentas y del mismo disponible. El monto de cada fila es la mitad de la MEJOR remuneración del semestre (LCT art. 121), prorrateada por antigüedad, y es una REFERENCIA calculada igual que `sueldoDelMes` — no se persiste. Solo aparecen los empleados con `generaAguinaldo`', 'Sueldos', auth),
+            get: op('Matriz empleado × cuenta del período (default: mes anterior). En los períodos de MAYO y NOVIEMBRE suma el bloque `aguinaldo` (SAC), que se cobra en junio y diciembre: sale de las mismas cuentas y del mismo disponible. El monto de cada fila es la mitad de la MEJOR remuneración del semestre HASTA el mes del período (ene-may / jul-nov: el sueldo del mes en que se cobra todavía no se devengó), prorrateada por antigüedad, y es una REFERENCIA calculada igual que `sueldoDelMes` — no se persiste. Solo aparecen los empleados con `generaAguinaldo`', 'Sueldos', auth),
             put: op('Guardar matriz (fechaPago se conserva; monto 0 borra la celda). Cada celda lleva su `concepto` (`sueldo` | `aguinaldo`); sin él se asume `sueldo`. Una celda de aguinaldo en un período que no lo devenga se descarta', 'Sueldos', auth)
         },
         '/sueldos/cuentas': {

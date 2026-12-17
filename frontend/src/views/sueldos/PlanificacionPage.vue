@@ -105,7 +105,7 @@ const granTotal = computed(() =>
 
 /** Por qué sale ese monto: la mejor remuneración del semestre, prorrateada si corresponde. */
 function detalleBase(a: { sueldoBase: number; mesBase: number; proporcional: boolean; dias: number; diasSemestre: number }): string {
-  const base = `Mitad de ${fmtMoneda(a.sueldoBase)} (mejor sueldo del semestre: ${MESES[a.mesBase - 1]})`
+  const base = `Mitad de ${fmtMoneda(a.sueldoBase)} (mejor sueldo del semestre hasta ${MESES[a.mesBase - 1]})`
   return a.proporcional ? `${base}, proporcional por ${a.dias} de ${a.diasSemestre} días` : base
 }
 
@@ -373,8 +373,9 @@ onIonViewWillEnter(() => { if (loadedOnce) void load() })
           <p class="text-2xs text-ink-faint mt-2">
             Los cambios se guardan solos. Un monto en 0 borra la celda; la fecha de pago se fija al marcar «pagado» y se conserva.
             <template v-if="hayAguinaldo">
-              El aguinaldo es la mitad de la mejor remuneración del semestre (LCT art. 121), prorrateada por antigüedad;
-              pasá el mouse por el monto para ver de dónde sale. Es una referencia: lo que se paga es lo que cargues en las celdas.
+              El aguinaldo es la mitad de la mejor remuneración del semestre hasta este mes (LCT art. 121) —el sueldo del mes
+              en que se cobra todavía no se devengó—, prorrateada por antigüedad; pasá el mouse por el monto para ver de dónde sale.
+              Es una referencia: lo que se paga es lo que cargues en las celdas.
             </template>
           </p>
         </template>

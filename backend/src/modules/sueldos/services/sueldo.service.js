@@ -97,14 +97,31 @@ export const MESES_AGUINALDO = { 5: 1, 11: 2 };
 
 /**
  * Rango del semestre que liquida un período de aguinaldo.
+ *
+ * ⚠️ `meses` (los que se miran para elegir la BASE) corta en el mes del período —enero a
+ * **mayo**, julio a **noviembre**—, no en el semestre completo. El aguinaldo se cobra a
+ * MEDIADOS de junio y de diciembre, y para entonces el sueldo de ese último mes todavía no se
+ * devengó: se paga al mes siguiente. Incluirlo daba un aguinaldo MAYOR que la mitad del último
+ * sueldo cobrado, que es lo que esto tiene que ser. No es teórico: los aumentos se cargan con
+ * meses de anticipación, así que en diciembre ya está cargado el sueldo de diciembre y ganaba
+ * siempre — en producción eso infló la base un 1,86% para TODOS (2026-12-17).
+ *
+ * `desde`/`hasta` siguen siendo el semestre COMPLETO porque responden otra pregunta: no cuál
+ * es la base, sino qué fracción del semestre trabajó el empleado. Quien entró el 1/12 tiene
+ * derecho a su parte, y con la ventana recortada le daría cero.
+ *
  * @param {number} anio - Año del período.
  * @param {number} mes - Mes del período (1-12).
  * @returns {{semestre: number, desde: string, hasta: string, meses: number[], mesPago: number}|null} Null si el período no devenga aguinaldo.
  */
 export const semestreAguinaldo = (anio, mes) => {
-    const semestre = MESES_AGUINALDO[Number(mes)];
+    const mesNum = Number(mes);
+    const semestre = MESES_AGUINALDO[mesNum];
     if (!semestre) return null;
-    const meses = semestre === 1 ? [1, 2, 3, 4, 5, 6] : [7, 8, 9, 10, 11, 12];
+    const primerMes = semestre === 1 ? 1 : 7;
+    // Del inicio del semestre HASTA el mes del período, inclusive.
+    const meses = [];
+    for (let m = primerMes; m <= mesNum; m++) meses.push(m);
     return {
         semestre,
         meses,
@@ -144,9 +161,10 @@ export const proporcionAguinaldo = (fechaIngreso, rango) => {
 /**
  * Monto de aguinaldo de un empleado para un período, como FUNCIÓN PURA.
  *
- * Base = la MEJOR remuneración mensual del semestre (LCT art. 121), no la del mes anterior:
- * con aumentos mensuales las dos casi coinciden, pero cuando no, la mejor es la que manda.
- * Se recorre el semestre con `salarioEnMesPuro` —la misma función que usa toda la app— en
+ * Base = la MEJOR remuneración mensual del semestre **hasta el mes del período** (LCT art. 121,
+ * acotado a lo ya devengado — ver `semestreAguinaldo`): con aumentos mensuales suele ser la del
+ * mes del período, pero si hubo una baja después de un pico, gana el pico.
+ * Se recorren esos meses con `salarioEnMesPuro` —la misma función que usa toda la app— en
  * vez de mirar `sueldo_actualizaciones` a mano: sus reglas (vale el último registro con
  * fecha <= FIN de mes, desempate fecha DESC / id DESC, extensión hacia atrás con el primer
  * valor) no son obvias y reimplementarlas daría un número distinto al de la pantalla de

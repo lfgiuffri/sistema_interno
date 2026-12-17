@@ -7,8 +7,8 @@ import { hardDeleteByPath } from '../../helpers/hardCleanup';
  * M16 — Sueldos: `salarioEnMes` (casos del análisis 04 §2.0: fin de mes, extensión hacia
  * atrás, desempate), actualización por % con overrides, aumentos programados (base única,
  * pisado AVISADO), planificación (fechaPago conservada, monto 0 borra), cuentas protegidas
- * y **aguinaldo** (M16.9-13: períodos que lo devengan, base = mejor del semestre,
- * prorrateo, convivencia con el sueldo en la misma celda).
+ * y **aguinaldo** (M16.9-14: períodos que lo devengan, base = mejor del semestre HASTA el
+ * mes del período, prorrateo, convivencia con el sueldo en la misma celda).
  */
 test.describe('M16: Sueldos', () => {
   const cleanup: string[] = [];
@@ -279,6 +279,29 @@ test.describe('M16: Sueldos', () => {
     const oct = (await planDe(adminApi, 2024, 10)).celdas
       .filter((c: { empleadoId: number; concepto: string }) => c.empleadoId === emp.id && c.concepto === 'aguinaldo');
     expect(oct).toHaveLength(0);
+  });
+
+  test('M16.14 - un aumento del mes del COBRO no infla la base (bug de producción)', async ({ adminApi }) => {
+    const emp = await crearEmpleado(adminApi, { generaAguinaldo: true });
+    // Los aumentos se cargan con anticipación, así que al pagar el aguinaldo a mediados de
+    // diciembre YA está cargado el sueldo de diciembre. Ese sueldo todavía no se devengó —se
+    // cobra en enero—, así que no puede ser la base: el aguinaldo daría más que la mitad del
+    // último sueldo cobrado. Con el semestre entero esto daba 1.000.000 en vez de 950.000.
+    await historialEn(adminApi, emp.id, 2024, [[7, 1700000], [11, 1900000], [12, 2000000]]);
+
+    const fila = (await planDe(adminApi, 2024, 11)).aguinaldo.empleados
+      .find((e: { id: number }) => e.id === emp.id);
+    expect(fila.mesBase).toBe(11);
+    expect(fila.sueldoBase).toBe(1900000);
+    expect(fila.monto).toBe(950000);
+
+    // Lo mismo en el otro semestre: junio no entra en la base de mayo.
+    const emp2 = await crearEmpleado(adminApi, { generaAguinaldo: true });
+    await historialEn(adminApi, emp2.id, 2024, [[1, 800000], [5, 900000], [6, 1000000]]);
+    const fila2 = (await planDe(adminApi, 2024, 5)).aguinaldo.empleados
+      .find((e: { id: number }) => e.id === emp2.id);
+    expect(fila2.mesBase).toBe(5);
+    expect(fila2.monto).toBe(450000);
   });
 
   test('M16.13 - un concepto inventado → 422, y sin concepto se asume sueldo', async ({ adminApi }) => {
