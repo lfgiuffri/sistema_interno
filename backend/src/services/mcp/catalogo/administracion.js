@@ -827,6 +827,9 @@ export default [
     },
     {
         nombre: 'xubio_validar_emision',
+        // POST que NO escribe: el lote de abonos no entra en una query string. Se declara
+        // explícito para que el verificador del catálogo lo acepte como excepción y no como olvido.
+        soloLectura: true,
         capability: 'xubio:read',
         escribe: false,
         descripcion: 'EL PORTÓN: dice si se puede facturar en Xubio y, si no, QUÉ falta mapear y de qué entidades (por nombre, no por id). Sin `abonoIds` mira todos los abonos activos; con una lista, SOLO lo que esos abonos tocan — exigir los 56 clientes para facturarle a 10 sería un portón que nunca se abre. ⚠️ Distingue dos niveles: `bloqueante` (sin eso no se puede armar el comprobante: cliente, producto, centro de costo, punto de venta, condición de pago) y `advertencia` (campos que el swagger de Xubio marca obligatorios pero que no está verificado que su API exija — la empresa factura hoy sin ningún vendedor cargado). Solo los bloqueantes cierran el portón. ⚠️ Con `profundo` resuelve ADEMÁS el producto de cada línea contra el catálogo de Xubio: el producto no se mapea, se deduce del servicio + el monto en USD del abono, así que un abono cuyo monto no tiene producto creado allá bloquea aunque todo el mapeo figure completo. Esa variante necesita credenciales de Xubio; sin `profundo` la respuesta es local y sale aunque su API esté caída.',

@@ -23,10 +23,10 @@
     "test:m17": "npx playwright test m17",
     "test:m19": "npx playwright test m19",
     "test:m20": "npx playwright test m20",
-    "test:m25": "playwright test tests/api/m25-mcp.spec.ts --project=api",
     "test:m26": "playwright test tests/api/m26-xubio.spec.ts --project=api",
     "test:m28": "playwright test tests/api/m28-mfa.spec.ts --project=api",
-    "test:m29": "playwright test tests/api/m29-webhooks.spec.ts --project=api"
+    "test:m29": "playwright test tests/api/m29-webhooks.spec.ts --project=api",
+    "test:m31": "playwright test tests/api/m31-mcp.spec.ts --project=api"
   },
   "devDependencies": {
     "@modelcontextprotocol/sdk": "^1.32.2",
@@ -35,5 +35,8 @@
     "mysql2": "^3.12.0",
     "otplib": "^12.0.1",
     "socket.io-client": "^4.7.0"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/client": "^2.6.0"
   }
 }

@@ -18,7 +18,6 @@ Permisos por **capabilities granulares** (`modulo:accion`).
 | Backend | Node.js ESM · Express · Sequelize 6 · MariaDB/MySQL | 3010 | `backend/` |
 | Frontend | Vue 3 · Ionic · Vite · Capacitor · Pinia · Tailwind | 8100 | `frontend/` |
 | E2E | Playwright (api / ui / websocket) | — | `e2e/` |
-| MCP | Servidor MCP (stdio) para operar el sistema desde Claude | — | `mcp/` |
 
 ## Comandos esenciales
 
@@ -37,9 +36,8 @@ cd frontend && npm run build    # vue-tsc + vite build (debe quedar VERDE)
 cd e2e && npm test
 
 # MCP (trabajar con el sistema desde Claude)
-cd mcp && npm install && npm run login   # crea mcp/.env + inicia sesión
-cd mcp && npm run conectar               # lo registra en Claude Code (--scope user)
-cd mcp && npm run herramientas           # qué herramientas ve ESTE usuario (auditar un rol)
+# No se instala nada: se conecta con la URL de Configuración → Conector de Claude.
+cd backend && npm run auditar   # cruza las rutas del backend contra el catálogo (correr al agregar un endpoint)
 ```
 
 Docs interactivas: `http://localhost:3010/api/docs` (Scalar) · spec: `/api/openapi.json`.
@@ -1388,187 +1386,84 @@ usan `actionTracking` y `responseManager`; la migración `0010` limpió lo hist�
 tarea en silencio**, que con incidencias cableadas habría reabierto reclamos y mandado mails por
 un renombre.
 
-## Servidor MCP (2026-12-04)
+## El MCP (2026-12-18 — UNO solo, remoto, con OAuth)
 
-`mcp/` — paquete aparte (como `e2e/`, no se despliega) que expone la API como herramientas de
-Claude. Doc completa en `docs/mcp.md`.
+Expone la API como herramientas de Claude. Doc completa en `docs/mcp.md`.
+
+⚠️ **Esto se reescribió entero el 2026-12-18.** Antes eran DOS: un paquete stdio descargable
+(leía y escribía) y un conector remoto de solo lectura para la nube. Si tu modelo mental es
+ése, está desactualizado: el paquete `mcp/`, su instalador, su autoactualización y la tabla
+`mcp_tokens` **se eliminaron**.
 
 - **El MCP actúa como una PERSONA, nunca como el sistema**: no hay llave de servicio, usa la
-  cuenta y el rol de quien lo corre. Lo que puede hacer es lo mismo que esa persona entrando
+  cuenta y el rol de quien lo conecta. Lo que puede hacer es lo mismo que esa persona entrando
   por la pantalla.
-- **Dos capas que no son lo mismo**: la VISIBILIDAD (`mcp/src/permisos.js` filtra el catálogo
-  contra las `capabilities` de `GET /me` — sin `abonos:read` no existe ninguna herramienta de
-  abonos) y la AUTORIZACIÓN (`requireCapability` del backend, que es la que manda). Medido:
-  un rol con `*` ve 78 herramientas; uno con `tareas:read` + `sitios:read` ve 12.
-  ⚠️ `permisos.js` es una **copia literal** de `roleHasCapability`: si la regla del backend
-  cambia hay que tocar las dos en el mismo commit, o aparecen herramientas que siempre dan 403.
-- **Revocar un permiso se nota en la sesión ABIERTA**: el servidor declara `tools.listChanged`,
-  releé `/me` cada 60 s y manda `notifications/tools/list_changed`. Sin ese latido habría que
-  reiniciar Claude, porque un cliente con la lista cacheada no la vuelve a pedir solo. Un 403
-  también invalida el cache.
-- **stdio y no un endpoint HTTP en el backend**: no agrega superficie pública (ya hay dos
-  frentes de auth, la app y el portal), el access token dura 15 min —así que un header fijo en
-  la config del cliente no serviría— y las credenciales no salen de la máquina. El costo es
-  que no se puede usar desde claude.ai; si hiciera falta, el catálogo y el filtro se reusan.
-- **Corre en la máquina de CADA PERSONA, no en el servidor**: es un proceso local que habla con
-  la API por HTTPS. No hace falta acceso al VPS para usarlo — alcanza con Node **20.12+**, la
-  carpeta `mcp/` (autocontenida: solo nativos + el SDK), un cliente y una cuenta del sistema.
-  Es consecuencia del diseño: el MCP actúa como una persona, así que no puede ser un servicio
-  central con una sola identidad.
-- **La app REPARTE su propio cliente** (`services/mcp/`, 2026-12-04), igual que ya hace con el
-  agente: `GET /mcp/instalar.sh` y `GET /mcp/version` son **públicos** —quien corre el
-  instalador todavía no tiene token, el script mismo se lo va a pedir, así que exigirlo sería
-  circular— y `GET /mcp/paquete.tgz` exige **sesión sin capability** (como `/me`): el catálogo
-  describe cómo opera la empresa y eso no va abierto a internet. Dos líneas y la persona queda
-  andando. El `.tgz` se arma A DEMANDA y se cachea por mtime: un paso de deploy que alguien se
-  olvida deja el paquete viejo sin que nadie se entere. Tests **M25**.
-  ⚠️ El prefijo **`package/`** no es cosmético: el instalador extrae con `--strip-components=1`
-  (convención de npm) y sin prefijo eso se come el `package.json`. El servicio VERIFICA el
-  `tar -tzf` antes de servir, porque un `tar` sin `--transform` (macOS) devuelve 0 igual.
-- **El cliente AVISA que quedó viejo, pero NO se autoactualiza** (`mcp/src/actualizacion.js`):
-  compara el sha256 que anuncia `/mcp/version` contra el de `.instalado.json`, y avisa por el
-  log de arranque, `npm run estado` y —el que importa— **`sistema_contexto`**, el único canal
-  que el MODELO lee. Actualizar es `npm run actualizar`, que no vuelve a pedir la contraseña
-  (usa el refresh token) y verifica hash y forma del tarball ANTES de tocar un archivo; `.env`
-  y credenciales no están en el paquete, así que sobreviven.
-  ⚠️ **A diferencia del agente, acá NO se autoactualiza y es deliberado**: el agente corre en
-  un VPS que la app ya puede comandar («no agrega confianza nueva»), pero el MCP corre en la
-  computadora PERSONAL de cada uno — autoactualizar convertiría un servidor comprometido en
-  ejecución de código en todas las máquinas del equipo. No paga.
-  ⚠️ Se compara el HASH y no el `version`: el paquete se arma del fuente, así que cambia aunque
-  nadie toque el número. Por eso el mensaje dice «misma versión pero el código cambió» y no
-  «1.0.0 → 1.0.0», que se lee como un bug. Una copia del repo (sin `.instalado.json`) manda a
-  `git pull`.
-  ⚠️ El servidor necesita el **repo completo**, no solo `backend/`: `ubicarPaquete()` prueba
-  varias rutas relativas porque en producción el backend corre compilado desde `build/`.
-  Si no la encuentra, las rutas dan 503 diciéndolo.
-  `npm run conectar:desktop` registra en Claude Desktop respetando los otros servidores y
-  dejando un `.bak` — editar ese JSON a mano es el paso que más fácil sale mal.
-  ⚠️ **`process.loadEnvFile` existe desde Node 20.12**, no desde la 20.0: en una anterior el
-  `.env` se ignoraría EN SILENCIO y el MCP apuntaría a `localhost:3010` con el archivo bien
-  puesto al lado. `config.js` corta con un mensaje explícito si la función no existe.
-- 🔴 **Conector REMOTO de solo lectura para Claude Duet** (2026-12-14, migración `0025`,
-  `services/mcp/remoto.*`). **No reemplaza al MCP local**: Duet corre en la NUBE —tiene su
-  propia computadora allá— así que no puede alcanzar un proceso stdio, y la única forma de que
-  vea las herramientas es una URL. El stdio sigue siendo lo normal y lo único que escribe.
-  🔴 **Solo lectura por TRES puertas independientes**, porque filtrar por la etiqueta `escribe`
-  del catálogo no alcanza —es data escrita a mano y una entrada mal marcada publicaría algo que
-  borra—: **(1)** el filtro descarta `escribe`/`peligrosa`/`soloContexto`; **(2)** `ejecutar()`
-  arma el pedido con `method: 'GET'` **literal**, así que una entrada mal marcada no tiene por
-  dónde salir; **(3)** la llamada pasa por `requireCapability` igual que cualquier otra. Mismo
-  criterio que la puerta de escritura de Xubio. Lo prueba M27.3 nombrando `clientes_crear` a
-  mano —que ni siquiera está publicada— y verificando que no se crea nada.
-  **El catálogo NO se duplica**: se importa del paquete `mcp/` con `ubicarPaquete()`, que es su
-  única fuente y la que audita `npm run auditar`. Con una copia en el backend, agregar una
-  herramienta allá dejaría el conector desactualizado en silencio. ⚠️ Se importan SOLO
-  `catalogo/` y `permisos.js` (data y lógica pura): `config.js` del paquete carga su propio
-  `.env` y hace `process.exit` si Node es viejo.
-  **Un token POR PERSONA** (`mcp_tokens`), hasheado y mostrado una sola vez, con el usuario
-  releído en CADA pedido (revocar vale al instante, M27.5) y tope de 5 activos. Se administra
-  desde Configuración → Conector de Claude, **sin capability**: el alcance es duro por `userId`
-  como `/me`, y pedir una obligaría a repartir un permiso nuevo para que cada uno conecte su
-  propio Claude.
-  ⚠️ **El token viaja en la URL y no es por comodidad**: un conector de Claude acepta servidores
-  sin auth o con OAuth, **no headers a medida**. Por eso `redactarUrl()` lo tacha antes de que
-  `actionTracking` y `errorLogs` lo persistan — la misma fuga que costó 38.553 filas con el
-  `x-access-token` en claro, con la credencial en otro lugar. La redacción es **por patrón**
-  (hexadecimal de 32+ en una URL), no por ruta. Lo prueba M27.8 buscando el token en la base.
-  ⚠️ Al desplegar, que nginx NO loguee el path de `/api/mcp/remoto/`, y `PUBLIC_API_URL` tiene
-  que estar seteada o la URL que se le entrega a la persona apunta a `localhost`.
-  **Sin estado** (`sessionIdGenerator: undefined`): nada que expirar ni que filtrar entre
-  usuarios, porque no hay estado. Tests **M27** (9), que hablan con un **cliente MCP de verdad**
-  —el del SDK— y no con `fetch` a mano: lo que hay que verificar es que el protocolo esté bien
-  hablado, y Duet usa un cliente, no curl.
-- **La configuración vive en `mcp/.env`** (gitignoreado), no en el comando de registro: por eso
-  conectarlo es `claude mcp add sistema-interno --scope user -- node .../src/index.js`, sin
-  `--env`. Lo crea `npm run login` preguntando la URL; `npm run conectar` hace el registro con
-  la ruta ya resuelta. Se carga con `process.loadEnvFile()` (nativo, sin dependencias) y
-  ⚠️ **no pisa lo que ya esté en el entorno**: el archivo es el default y una variable a mano
-  manda (`SI_MCP_SOLO_LECTURA=1 npm run herramientas`). ⚠️ El servidor arranca desde cualquier
-  directorio, así que todo path sale de `import.meta.url` (`DIR_PAQUETE`), nunca del cwd.
-- **Credenciales**: `npm run login` guarda el REFRESH token en `~/.config/sistema-interno-mcp/`
-  con permisos 0600. ⚠️ `/auth/refresh` ROTA el token y el servidor reescribe el archivo cada
-  vez: sin eso la sesión se corta sola a la semana.
-- **Catálogo CURADO, con cobertura del 100 %** (2026-12-09): **228 herramientas**, 143 que
-  escriben y **52 PELIGROSAS** (todos los borrados entran acá, con confirmación humana). Seis
-  grupos: `negocio`, `trabajo`, `infraestructura`, `gente`, `administracion` y `peligrosas`.
-  `SI_MCP_SOLO_LECTURA=1` apaga las 143 que escriben; `SI_MCP_SIN_PELIGROSAS=1` solo las 52;
-  **`SI_MCP_GRUPOS=trabajo,administracion`** carga únicamente esos grupos (foco, no seguridad).
-  ⚠️ El número pesa menos de lo que parece: **Claude Code carga las herramientas MCP de forma
-  DIFERIDA**, las busca cuando las necesita.
-- ⚠️ **El catálogo curado se desactualiza EN SILENCIO y por eso hay un auditor.** Se agrega un
-  endpoint, nadie agrega la herramienta, y el agujero aparece recién cuando alguien le pide a
-  Claude algo que no puede hacer. Pasó con `sitios_crear` (2026-12-09) — y al medirlo faltaban
-  **116 rutas**, no una. **`cd mcp && npm run auditar`** (`auditar-cobertura.mjs`) cruza las
-  rutas del backend contra el catálogo en las DOS direcciones, porque fallan distinto: rutas sin
-  herramienta (funcionalidad que falta) y herramientas con un path INEXISTENTE (un 404 que el
-  modelo no sabe interpretar — un typo en el catálogo no lo agarra ningún test, porque el
-  catálogo es data y no código que se ejecute; encontró uno real al estrenarse). Sale con código
-  ≠ 0 si hay algo no previsto. **Al agregar un endpoint, correrlo.**
-  Las **13 excluidas** a propósito viven en `EXCLUIDAS` dentro del auditor CON EL MOTIVO: 12 de
-  archivos (subir es multipart y bajar es binario — una herramienta MCP intercambia JSON, no es
-  política) y `PUT /xubio/credenciales` (un Client Secret escrito en un chat queda en la
-  conversación). Que estén listadas es la diferencia entre «falta» y «se decidió»: sin eso
-  serían ruido permanente y la auditoría dejaría de mirarse.
-- **Los ABM de catálogo se GENERAN**: áreas, servicios, formas de facturación y cuentas de pago
-  son el mismo ABM, así que `abmCatalogo()` en `_tipos.js` produce sus herramientas. 24 entradas
-  a mano garantizaban que una quedara distinta. ⚠️ `sinVer: true` para los que no tienen
-  `GET /{base}/{id}` — cuentas de pago no lo tiene, y asumirlo fue el bug que agarró el auditor.
-- **Todos los borrados son PELIGROSOS** y leen el estado real antes de preguntar: el cuadro de
-  confirmación nombra lo que se borra (el cliente, la tarea, el sitio) en vez de decir «id 47».
-  `tareas_lote_eliminar` lista las tareas una por una —«se borran 14» no alcanza para decidir—.
-  Casi todos son baja LÓGICA con su `_restaurar`, y la advertencia lo dice para que la decisión
-  se tome con el dato correcto.
-- **Las que cambian QUIÉN PUEDE QUÉ son peligrosas**: `usuarios_crear`, `usuarios_editar`,
-  `roles_crear` y `roles_editar`, más `webhooks_crear`. No alcanzaba con marcarlas: cada una
-  lee el estado real y arma el resumen que importa. `roles_editar` muestra el DIFF
-  («Capabilities: 4 → 2», qué se quita, qué se agrega y **a cuántos usuarios afecta** — el
-  `usersCount` solo lo trae el LISTADO de roles, no el detalle, de ahí la segunda llamada);
-  `usuarios_editar` marca en rojo el cambio de rol, si el rol destino tiene el comodín `*` y
-  el reseteo de contraseña. `usuarios_activar` NO pide confirmación: es reversible con la
-  misma llamada y el backend ya protege al último admin y a uno mismo.
-  `webhooks_crear` es peligrosa por otro motivo: sin `events` la suscripción queda en `["*"]`
-  y manda TODOS los eventos del sistema a una URL de afuera.
-- **Cuatro herramientas sin capability** (`sinCapability: true`): `mi_cuenta_ver/_editar` y
-  `notificaciones_listar/_marcar_leidas`. Se publican SIEMPRE, igual que hace el backend: el
-  alcance es duro por `userId` en el service (como `/me`) y los campos del perfil están
-  whitelisteados, así que por ahí no se puede tocar el rol propio.
-- ⚠️ **`usuarios_listar` y `roles_listar` NO siguen el envelope del resto**: las filas vienen en
-  `data.users` (+ `data.paginate`) y `data.roles`, no en `data` + `meta`. Es herencia del
-  kernel y está dicho en la descripción de cada herramienta, porque quien busque `data[0].id`
-  concluye que no hay usuarios.
-- ⚠️ **Las peligrosas exigen confirmación de una PERSONA, y eso tiene un porqué**: un paso de
-  confirmación que el modelo pueda cumplir solo (llamar a «confirmar» y después a «ejecutar»)
-  es decoración. Las tres piezas, en `mcp/src/confirmacion.js`: (1) **vista previa obligatoria**
-  que llama al preview QUE EL SISTEMA YA TIENE (`/facturar/preview`, `/actualizar/preview`,
-  `/trabajos/analizar`), no a una advertencia genérica; (2) **elicitación** — `elicitInput`
-  manda la pregunta al cliente MCP, que se la muestra a la persona, y la respuesta NO pasa por
-  el modelo; (3) **token atado al hash de los campos clave**, 10 minutos y un solo uso, que
-  cierra el hueco de «previsualizar algo inofensivo y ejecutar otra cosa». Si el cliente no
-  sabe elicitar, la operación se NIEGA (`SI_MCP_SIN_ELICITACION=1` lo levanta, y ahí deja de
-  ser una confirmación humana).
-- El **`operationId`** de facturar/actualizar nace en el PREVIEW y viaja dentro del token: el
-  modelo no puede inventar uno distinto para forzar una segunda aplicación, y reintentar tras
-  un corte de red no duplica.
-- ⚠️ **`fullglass_canario_aprobar` solo es aceptable gracias a la elicitación**: aprobar es
-  decidir que el SQL se aplique a TODAS las bases restantes, y el canario existe para que una
-  persona mire el resultado sobre UNA antes de seguir. La elicitación le muestra ese resultado
-  base por base. Si alguna vez se saca la elicitación, hay que sacar también esta herramienta.
-- `capabilityAlguna` en el catálogo = alcanza con UNA de la lista; espeja a `puedeAlguna` del
-  controller de mantenimiento (el historial de trabajos mezcla SQL y deploy).
-- **La matriz de accesos a espacios son CUATRO herramientas, no dos**: un par por eje
-  (espacio→usuarios y usuario→espacios), porque cada eje reemplaza SOLO lo suyo. Las dos
-  escrituras son reemplazos completos — hay que leer primero y mandar la lista entera, porque
-  quien no esté pierde el acceso. Y como el permiso de tareas es de dos capas, sacar a alguien
-  de un espacio lo deja sin ver esas tareas aunque conserve `tareas:read`.
+- 🔴 **Por qué se unificó, y el bug que lo forzó**: el conector remoto llevaba el token en la
+  URL, y Anthropic documenta que **en un plan Team un conector agregado a la organización
+  queda disponible para TODOS sus miembros con la misma credencial**. La URL de un
+  administrador le daba a todo el equipo acceso de lectura a sueldos, fichas de empleados,
+  abonos y el ERP. **No era un error del filtro** —medido: un rol de Desarrollo ve 29 de 80
+  herramientas de lectura y ninguna sensible— sino que nunca se aplicaba al rol correcto,
+  porque todos llegaban como la misma persona. Es un choque de modelos de identidad, no un
+  bug de código, y por eso no se arreglaba parcheando el filtro.
+- **Dos capas que no son lo mismo**: la VISIBILIDAD (`permisos.js` filtra el catálogo contra
+  las capabilities) y la AUTORIZACIÓN (`requireCapability` del backend, que es la que manda).
+  Sin `sueldos:read` no existe ninguna herramienta de sueldos en la sesión.
+- 🔴 **OAuth es la TERCERA superficie de autenticación** (la app, el portal, ésta), así que
+  lleva los dos cerrojos del portal: **`type: 'mcp_access'`** y **el id en `sub`, NUNCA en
+  `id`** — `verifyAccessToken` hace `findOne({ id: decoded.id })`, y el segundo cerrojo existe
+  porque el primero se puede relajar sin que nadie note lo que destraba. Lo cuida M30.7.
+- **PKCE obligatorio y solo S256**; registro dinámico (RFC 7591) para que conectar sea apretar
+  un botón; refresh **rotado**, y el reuso de uno ya rotado revoca la **familia entera**: con
+  dos copias dando vueltas no se sabe cuál es la legítima, y sin eso el ladrón y el dueño se
+  turnarían rotando para siempre.
+- 🔴 **Las 51 PELIGROSAS se confirman con `inputRequired`, no con un token de dos pasos.** El
+  handler devuelve la pregunta, el cliente se la muestra a la PERSONA (la respuesta no pasa
+  por el modelo) y **el handler se vuelve a ejecutar** con esa respuesta adentro. El token
+  atado al hash que había antes curaba el hueco entre previsualizar y ejecutar; el protocolo
+  nuevo no tiene ese hueco, así que el token sobraba. Lo que NO cambia: la vista previa sale
+  del sistema real, y **sin elicitación la operación no se ejecuta**.
+- ⚠️ **La elicitación solo existe en la revisión 2026-07-28.** Un cliente en la era 2025 cae
+  en el camino sin capacidades y ahí toda peligrosa se niega. Por eso hubo que migrar de
+  `@modelcontextprotocol/sdk` 1.x a **`@modelcontextprotocol/server` 2.x**: el 1.x llega hasta
+  `2025-11-25`. ⚠️ Un test que no fije la era (`versionNegotiation: { mode: { pin: … } }`)
+  prueba el camino degradado creyendo que prueba el bueno.
+- ⚠️ **Las capacidades del cliente llegan en `ctx.mcpReq.envelope`, NO en `_meta`.** En el
+  cable viajan dentro de `params._meta` —así lo documenta Anthropic— pero el SDK separa las
+  claves reservadas del protocolo del `_meta` de usuario. Buscarlas en `_meta` devuelve
+  `undefined` SIEMPRE, y el síntoma es que toda peligrosa se niegue aunque el cliente sepa
+  confirmar: falla seguro, pero mudo e inútil. Costó media tarde encontrarlo.
+- 🔴 **La garantía estructural se mudó de lugar.** Mientras el conector era de solo lectura, lo
+  que impedía un accidente era que no hubiera camino (`method: 'GET'` literal). Al publicar
+  escrituras eso ya no sirve, y «confiá en la etiqueta del catálogo» sería un retroceso: el
+  catálogo es data escrita a mano. La reemplaza **`verificarCatalogo()`**, que corre al
+  importar el módulo y exige que método y etiquetas sean coherentes — un `GET` marcado
+  `escribe`, o un `DELETE` sin marcar, **no dejan levantar el backend**. La incoherencia se
+  paga al arranque y no en producción. ⚠️ Hay UNA excepción legítima, declarada a mano:
+  `soloLectura: true` para un POST que no escribe porque el filtro no entra en la query string
+  (`xubio_validar_emision`). La excepción se declara; el olvido se castiga. En su estreno el
+  verificador encontró dos entradas reales.
+- **El cuadro de confirmación NOMBRA lo que se toca**: «se elimina "Diseño" (id 743)» y no «se
+  elimina el id 743». Pedirle a una persona que apruebe un id es pedirle que apruebe algo que
+  no puede verificar. ⚠️ Los ABM **generados** (`abmCatalogo`) no lo hacían —solo los escritos
+  a mano— y lo encontró **M31.6**, no una lectura del código.
+- **Catálogo CURADO: 231 herramientas**, 145 que escriben y 51 peligrosas, en
+  `backend/src/services/mcp/catalogo/`. ⚠️ Se desactualiza EN SILENCIO y por eso hay un
+  auditor: **`cd backend && npm run auditar`** cruza las rutas del backend contra el catálogo
+  en las DOS direcciones. **Al agregar un endpoint, correrlo.**
+- ⚠️ **`usuarios_listar` y `roles_listar` NO siguen el envelope del resto**: las filas vienen
+  en `data.users` (+ `data.paginate`) y `data.roles`. Es herencia del kernel y está dicho en la
+  descripción de cada herramienta, porque quien busque `data[0].id` concluye que no hay nada.
 - ⚠️ **Los PUT son REEMPLAZO COMPLETO** en clientes, abonos, proyectos, tareas, empleados y
-  sitios: su `validateUpdate` reusa `validateCreate`, así que valida como un alta y lo que no
-  se manda se pisa. El catálogo los marca requeridos y avisa que hay que leer primero.
-- `abonos` ERA la excepción y se arregló (ver «El precio de un abono» más abajo).
-- ⚠️ **stdout es del protocolo**: un `console.log` suelto rompe el JSON-RPC. Todo diagnóstico
-  va por `log()` de `mcp/src/config.js`, que escribe en stderr.
-- `npm run herramientas` lista lo que ve la cuenta logueada: es la forma de contestar «¿qué va
-  a ver Fulano?» sin abrir Claude.
+  sitios: su `validateUpdate` reusa `validateCreate`, así que lo que no se manda se pisa. El
+  catálogo los marca requeridos y avisa que hay que leer primero. ⚠️ Mismo riesgo en
+  `empleados_editar`, que **no declaraba `vacDiasAnuales`** y por lo tanto reseteaba las
+  vacaciones a 14 en cada edición por el MCP (se arregló el 2026-12-17).
+- **Al desplegar**: nginx tiene que mandar `/.well-known/` al backend (ahí hoy sirve el
+  frontend, y Claude recibiría HTML donde espera JSON), y el servidor tiene que ser alcanzable
+  por **HTTPS en el 443** — Anthropic no se conecta a otro puerto. Ninguna de las dos falla con
+  un mensaje que las nombre. Ver `docs/deploy-vps-oracle.md`.
+- Tests **M30** (OAuth, 9) y **M31** (el MCP, 8, hablando con un cliente MCP de verdad).
 
 ## Panel vs Estadísticas (2026-08-12)
 

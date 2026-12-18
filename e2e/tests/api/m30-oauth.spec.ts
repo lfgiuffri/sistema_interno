@@ -17,7 +17,7 @@ import { hardDeleteByPath } from '../../helpers/hardCleanup';
  */
 test.describe('M30: OAuth del conector MCP', () => {
   const REDIRECT = 'https://claude.ai/api/mcp/auth_callback';
-  const RECURSO = `${API_BASE}/mcp/sse`;
+  const RECURSO = `${API_BASE}/mcp`;
   const creados: string[] = [];
 
   test.afterAll(async () => {
@@ -91,7 +91,7 @@ test.describe('M30: OAuth del conector MCP', () => {
     expect(prm.authorization_servers?.length).toBeGreaterThan(0);
 
     // Claude prueba también la variante con el path del recurso colgando.
-    const conPath = await unauthApi.get(`${BACKEND_URL}/.well-known/oauth-protected-resource/api/mcp/sse`);
+    const conPath = await unauthApi.get(`${BACKEND_URL}/.well-known/oauth-protected-resource/api/mcp`);
     expect(conPath.status()).toBe(200);
 
     const as = await (await unauthApi.get(`${BACKEND_URL}/.well-known/oauth-authorization-server`)).json();

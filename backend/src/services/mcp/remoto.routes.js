@@ -1,187 +1,111 @@
 /**
- * Sistema Interno — Rutas del conector MCP remoto (solo lectura).
+ * Sistema Interno — El endpoint MCP (Streamable HTTP, autenticado con OAuth).
  *
- * Dos superficies muy distintas, y por eso están separadas:
+ * Es **el único** MCP del sistema desde 2026-12-18: lo usan Claude en la web, Claude Code y
+ * cualquier cliente que hable el protocolo. El paquete stdio que había que descargarse se
+ * retiró, y con él su catálogo, su instalador y su autoactualización.
  *
- *  - **`/mcp/conector`** — administrar MIS tokens. Pide sesión y NO pide capability, igual que
- *    `/me` o `mi-cuenta`: el alcance es duro por `userId`, nadie puede ver ni revocar los de
- *    otro. Pedir una capability acá obligaría a repartir un permiso nuevo para que la gente
- *    pueda conectar su propio Claude.
+ * ## Por qué se unificó
  *
- *  - **`/mcp/remoto/:token`** — el endpoint que habla MCP. Es **público** en el sentido de que
- *    no pasa por `verifyAccessToken`: se autentica con el token del conector, porque quien
- *    llama es Claude Duet desde la nube y no tiene una sesión del sistema. Mismo patrón que
- *    `/agente` y `/portal`.
+ * El stdio tenía una propiedad real —no agrega superficie pública y la credencial no sale de
+ * la máquina— pero cobraba dos catálogos que se desincronizaban, dos filtros de permisos que
+ * había que tocar en el mismo commit, y un paso de instalación por persona. OAuth da lo que
+ * el aislamiento daba: credencial propia de cada quien, revocable de a una, con el alcance
+ * del rol de esa persona. Y a diferencia del token en la URL que tenía el conector remoto,
+ * **no se puede compartir sin querer**: en un plan Team de Claude, un conector agregado a la
+ * organización queda disponible para todos sus miembros, y con una credencial fija eso le
+ * daba a todo el equipo el rol de quien la generó.
  *
- * ⚠️ **El token viaja en la URL.** No es lo ideal —una URL se escribe en los logs del
- * servidor— pero es lo que un conector de Claude permite configurar: acepta servidores sin
- * auth o con OAuth, no headers a medida. Mitigaciones: el token es por persona y revocable de
- * a uno, se guarda hasheado, y `libs/redaccion.js` lo tacha antes de que `actionTracking` lo
- * escriba. ⚠️ Al desplegar, conviene que nginx NO loguee el path de `/api/mcp/remoto/`.
+ * ## Autenticación
+ *
+ * `requireBearerAuth` del SDK, con un verificador PROPIO: los tokens los emite nuestro
+ * servidor OAuth (`oauth.service.js`) y los valida `verificarAccess`, que relee al usuario en
+ * cada pedido —una baja o un cambio de rol valen al instante— y comprueba la audiencia.
+ *
+ * ## Sin estado
+ *
+ * `createMcpHandler` es stateless y se escala horizontalmente tal cual. La fábrica corre una
+ * vez por pedido y arma el servidor con el usuario ya resuelto, así que dos personas no
+ * pueden compartir estado: no hay estado que compartir.
  */
 
 import { Router } from 'express';
-import crypto from 'crypto';
-import { Server } from '@modelcontextprotocol/sdk/server/index.js';
-import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
-import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js';
+import { OAuthError, OAuthErrorCode, createMcpHandler } from '@modelcontextprotocol/server';
+import { requireBearerAuth } from '@modelcontextprotocol/express';
+import { toNodeHandler } from '@modelcontextprotocol/node';
 
-import { authRateLimit, verifyAccessToken } from '../../middlewares/index.js';
-import { responseManager } from '../../libs/responseManager.js';
-import { dueñoDelToken, ejecutar, hashToken, herramientasPara } from './remoto.service.js';
+import { getModels } from '../../database.js';
+import { getRoleCapabilities } from '../../kernel/index.js';
+import { SCOPE_MCP, verificarAccess } from './oauth.service.js';
+import { construirServidor } from './servidor.service.js';
+import { verificarCatalogo } from './ejecutor.service.js';
+import { apiUrl } from './oauth.routes.js';
+
+// ⚠️ Esto corre AL IMPORTAR el módulo, y tirar acá impide que el backend levante. Es a
+// propósito: desde que el conector también escribe, la coherencia del catálogo (método vs.
+// etiquetas) es lo que impide publicar como «de lectura» algo que borra. Que se pague al
+// arrancar, y no en producción, es toda la gracia.
+console.log(`🔌 [MCP] catálogo verificado: ${verificarCatalogo()} herramientas`);
 
 const router = Router();
 
-/** URL pública de la API: es la base de lo que se le pega al conector y de la llamada interna. */
-const apiUrl = () => (process.env.PUBLIC_API_URL || 'http://localhost:3010/api').replace(/\/+$/, '');
-
-// ─────────────────────────── Mis tokens de conector ───────────────────────────
+/** La URL de este recurso, que es la audiencia que tienen que traer los tokens. */
+export const recursoUrl = () => `${apiUrl()}/mcp`;
 
 /**
- * GET /mcp/conector — mis conectores (sin el secreto, que no se puede recuperar).
- */
-router.get('/conector', verifyAccessToken, async (req, res) => {
-    try {
-        const filas = await req.models.McpToken.findAll({
-            where: { userId: req.user.id },
-            attributes: ['id', 'nombre', 'ultimoUsoAt', 'revocadoAt', 'createdAt'],
-            order: [['id', 'DESC']]
-        });
-        return await responseManager(200, { conectores: filas, base: `${apiUrl()}/mcp/remoto` }, req, res, false);
-    } catch (e) { return responseManager(500, e.message, req, res, true); }
-});
-
-/**
- * POST /mcp/conector — crea uno y devuelve la URL COMPLETA, una sola vez.
+ * Verificador de tokens del SDK, apoyado en nuestro servidor OAuth.
  *
- * El token se muestra acá y nunca más: en la base vive hasheado. Es el mismo trato que los
- * tokens del agente de monitoreo, y la respuesta lo dice para que nadie cierre la pantalla
- * pensando que puede volver a buscarlo.
+ * ⚠️ `expiresAt` es **obligatorio** para el SDK: sin él `requireBearerAuth` contesta 401
+ * `invalid_token` sin más explicación, que es un síntoma que no se parece a la causa.
+ * @type {{verifyAccessToken: Function}}
  */
-router.post('/conector', verifyAccessToken, async (req, res) => {
-    try {
-        const nombre = String(req.body?.nombre || '').trim().slice(0, 80) || 'Claude';
-        // ⚠️ Tope por persona: un token de conector es una credencial de larga vida, y una
-        // lista que crece sola es una lista que nadie revisa. Cinco alcanza para los clientes
-        // de una persona (Duet, el celular, la web) y obliga a limpiar lo viejo.
-        const vigentes = await req.models.McpToken.count({ where: { userId: req.user.id, revocadoAt: null } });
-        if (vigentes >= 5) {
-            return await responseManager(409, 'Ya tenés 5 conectores activos. Revocá alguno antes de crear otro.', req, res, false);
-        }
+const verificador = {
+    async verifyAccessToken(token) {
+        const models = getModels();
+        const dueño = await verificarAccess(models, token, recursoUrl());
+        if (!dueño) throw new OAuthError(OAuthErrorCode.InvalidToken, 'El token no es válido o venció.');
 
-        const token = crypto.randomBytes(32).toString('hex');
-        const fila = await req.models.McpToken.create({
-            userId: req.user.id, nombre, tokenHash: hashToken(token)
-        });
-
-        return await responseManager(201, {
-            id: fila.id,
-            nombre: fila.nombre,
-            url: `${apiUrl()}/mcp/remoto/${token}`,
-            aviso: 'Guardá esta URL ahora: el token no se puede volver a ver. Si la perdés, revocá este '
-                + 'conector y creá otro. Da acceso de LECTURA a todo lo que tu rol puede ver.'
-        }, req, res, false);
-    } catch (e) { return responseManager(500, e.message, req, res, true); }
-});
-
-/**
- * DELETE /mcp/conector/:id — revoca uno MÍO.
- *
- * El `userId` va en el WHERE y no se chequea después: así un id ajeno no devuelve «no
- * autorizado» —que ya confirma que existe— sino simplemente 404.
- */
-router.delete('/conector/:id', verifyAccessToken, async (req, res) => {
-    try {
-        const [filas] = await req.models.McpToken.update(
-            { revocadoAt: new Date() },
-            { where: { id: Number(req.params.id), userId: req.user.id, revocadoAt: null } }
-        );
-        if (!filas) return await responseManager(404, 'Ese conector no existe o ya estaba revocado', req, res, false);
-        return await responseManager(200, { revocado: true }, req, res, false);
-    } catch (e) { return responseManager(500, e.message, req, res, true); }
-});
-
-// ─────────────────────────── El endpoint MCP ───────────────────────────
-
-/**
- * Arma un servidor MCP acotado a lo que puede ver una persona.
- * @param {object} models - Modelos de la app.
- * @param {object} dueño - `{ user, capabilities }`.
- * @returns {Server} Servidor listo para conectar a un transporte.
- */
-const armarServidor = (models, dueño) => {
-    const server = new Server(
-        { name: 'sistema-interno', version: '1.0.0' },
-        { capabilities: { tools: {} } }
-    );
-
-    server.setRequestHandler(ListToolsRequestSchema, async () => ({
-        tools: await herramientasPara(dueño.capabilities)
-    }));
-
-    server.setRequestHandler(CallToolRequestSchema, async (pedido) => {
-        try {
-            const r = await ejecutar(
-                pedido.params.name, pedido.params.arguments || {},
-                dueño.capabilities, dueño.user, apiUrl()
-            );
-            return { content: [{ type: 'text', text: JSON.stringify(r, null, 2) }] };
-        } catch (e) {
-            // El error vuelve como CONTENIDO y no como excepción del protocolo: así el modelo
-            // lo lee y puede explicarlo («te falta tal capability»), en vez de recibir un
-            // fallo opaco del transporte que no sabe interpretar.
-            return { content: [{ type: 'text', text: `Error: ${e.message}` }], isError: true };
-        }
-    });
-
-    return server;
+        const capabilities = await getRoleCapabilities(models, 'default', dueño.user.roleId);
+        return {
+            token,
+            clientId: String(dueño.user.id),
+            scopes: String(dueño.scope || SCOPE_MCP).split(/\s+/).filter(Boolean),
+            // El SDK lo quiere en segundos, como el `exp` de un JWT.
+            expiresAt: Math.floor(Date.now() / 1000) + 900,
+            resource: new URL(recursoUrl()),
+            // Lo que de verdad necesita la fábrica. Viaja acá porque es lo que el SDK le
+            // entrega al handler, y volver a resolverlo adentro sería leer la base dos veces
+            // por pedido para obtener exactamente lo mismo.
+            extra: { user: dueño.user, capabilities }
+        };
+    }
 };
 
 /**
- * POST /mcp/remoto/:token — el endpoint que habla MCP (Streamable HTTP).
- *
- * **Sin estado**: cada pedido arma su servidor y su transporte y los cierra al terminar
- * (`sessionIdGenerator: undefined`). Para un conector de solo lectura no hay nada que
- * recordar entre llamadas, y sin sesiones no hay nada que expirar, limpiar ni filtrar entre
- * usuarios: dos personas distintas no pueden compartir estado porque no hay estado.
+ * Fábrica: un servidor por pedido, con el usuario ya resuelto.
+ * @param {object} ctx - Contexto del handler (`{ authInfo, era, requestInfo }`).
+ * @returns {object} El servidor MCP de esa persona.
  */
-router.post('/remoto/:token', authRateLimit, async (req, res) => {
-    const dueño = await dueñoDelToken(req.models, req.params.token).catch(() => null);
-    if (!dueño) {
-        // 401 y un cuerpo JSON-RPC: un HTML de error deja al cliente MCP sin nada que mostrar.
-        return res.status(401).json({
-            jsonrpc: '2.0',
-            error: { code: -32001, message: 'Token de conector inválido o revocado.' },
-            id: null
-        });
-    }
-
-    const server = armarServidor(req.models, dueño);
-    const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined });
-    res.on('close', () => { transport.close(); server.close(); });
-
-    try {
-        await server.connect(transport);
-        await transport.handleRequest(req, res, req.body);
-    } catch (e) {
-        if (!res.headersSent) {
-            res.status(500).json({ jsonrpc: '2.0', error: { code: -32603, message: e.message }, id: null });
-        }
-    }
+const fabrica = ({ authInfo }) => construirServidor({
+    user: authInfo.extra.user,
+    capabilities: authInfo.extra.capabilities,
+    base: apiUrl()
 });
+
+const nodeHandler = toNodeHandler(createMcpHandler(fabrica));
 
 /**
- * GET/DELETE /mcp/remoto/:token — el cliente intenta abrir un canal SSE o cerrar la sesión.
+ * `/mcp` — el endpoint del protocolo.
  *
- * Sin estado no hay canal que abrir ni sesión que cerrar, y el protocolo pide contestar 405 en
- * vez de dejar la conexión colgada esperando eventos que nunca van a llegar.
+ * ⚠️ `requireBearerAuth` contesta el **401 con `WWW-Authenticate`** que arranca todo el flujo
+ * de OAuth: es así como un cliente descubre dónde autorizarse. Sin ese header, Claude prueba
+ * rutas de metadata a ciegas y, si no las encuentra, abandona sin decir por qué.
  */
-router.all('/remoto/:token', (req, res) => {
-    res.status(405).json({
-        jsonrpc: '2.0',
-        error: { code: -32000, message: 'Este conector es sin estado: solo acepta POST.' },
-        id: null
-    });
-});
+router.all('/', requireBearerAuth({
+    verifier: verificador,
+    requiredScopes: [SCOPE_MCP],
+    resourceMetadataUrl: `${apiUrl().replace(/\/api$/, '')}/.well-known/oauth-protected-resource`,
+    expectedResource: new URL(recursoUrl())
+}), (req, res) => void nodeHandler(req, res, req.body));
 
 export default router;

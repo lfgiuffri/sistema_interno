@@ -27,7 +27,7 @@ import notificacionesRoutes from './services/notificaciones/notificaciones.route
 import agenteRoutes from './modules/mantenimiento/routes/agente.routes.js';
 import portalRoutes from './services/portal/portal.routes.js';
 import healthRoutes from './kernel/registry/routes/health.routes.js';
-import mcpRoutes from './services/mcp/mcp.routes.js';
+import mcpRoutes from './services/mcp/remoto.routes.js';
 import oauthRoutes from './services/mcp/oauth.routes.js';
 
 const router = Router();
@@ -69,9 +69,9 @@ router.use('/notificaciones', verifyAccessToken, notificacionesRoutes);
 // (mismo criterio que /auth). Tiene rate limit propio.
 router.use('/agente', agenteRoutes);
 
-// CLIENTE MCP: la app reparte su propio cliente, igual que hace con el agente. Va FUERA de
-// `verifyAccessToken` porque el instalador es público —quien lo corre todavía no tiene token—
-// y cada ruta decide adentro: el paquete sí exige sesión. Ver services/mcp/mcp.routes.js.
+// EL MCP. Va FUERA de `verifyAccessToken` porque se autentica con OAuth (Bearer), que es su
+// propio frente: el 401 con `WWW-Authenticate` que contesta es justamente lo que le dice al
+// cliente dónde autorizarse. Mismo patrón que /agente y /portal.
 router.use('/mcp', mcpRoutes);
 
 // OAUTH del conector MCP: va FUERA de `verifyAccessToken` porque quien llama es Claude desde

@@ -1,166 +1,131 @@
 <script setup lang="ts">
 /**
- * Conector de Claude — tokens personales para el MCP remoto (solo lectura).
+ * Configuración → Conector de Claude.
  *
- * El MCP del sistema corre en la máquina de cada uno (ver `docs/mcp.md`), y eso no se cambia:
- * no agrega superficie pública y las credenciales no salen de ahí. Esta pantalla existe por
- * una excepción concreta: **Claude Duet corre en la nube** y no puede alcanzar un proceso
- * local, así que para que lo vea hace falta una URL.
+ * ⚠️ Esto cambió de naturaleza al pasar a OAuth (2026-12-18) y conviene no leerlo con el
+ * modelo mental anterior. Antes acá se CREABAN conectores: cada uno traía un token dentro de
+ * una URL que había que copiar en el momento porque no se podía volver a ver.
  *
- * Lo que se reparte acá es de **solo lectura**: ninguna herramienta que escriba se publica por
- * ese camino. Y es **por persona**: el conector ve exactamente lo que el rol de su dueño
- * permite ver, ni más ni menos.
+ * Ahora la URL es **pública y la misma para todos** — no hay nada que guardar con cuidado.
+ * Lo que identifica a cada persona es la autorización que concede al conectarse, con su
+ * cuenta, y lo que esta pantalla administra es **qué autorizaciones siguen vivas**.
  *
- * ⚠️ El token se muestra UNA sola vez. En la base vive hasheado, igual que los del agente de
- * monitoreo, así que no hay forma de recuperarlo: si se pierde, se revoca y se crea otro.
+ * El cambio no es cosmético: con el token en la URL, un conector agregado a una organización
+ * de Claude quedaba disponible para TODOS sus miembros con la credencial de quien lo generó.
  */
 import { ref, onMounted } from 'vue'
-import { IonIcon, alertController } from '@ionic/vue'
-import { copyOutline, trashOutline, addOutline, linkOutline } from 'ionicons/icons'
+import { IonIcon } from '@ionic/vue'
+import { copyOutline, checkmarkOutline, trashOutline } from 'ionicons/icons'
 import api from '@/services/api'
 import { useToast } from '@/composables/useToast'
 import { fecha as fmtFecha } from '@/composables/useFormato'
 
-interface Conector {
+interface Acceso {
   id: number
   nombre: string
-  ultimoUsoAt: string | null
-  revocadoAt: string | null
-  createdAt: string
+  desde: string
+  ultimoUsoAt: string
+  expiraAt: string
 }
 
 const toast = useToast()
-const conectores = ref<Conector[]>([])
-const cargando = ref(false)
-const creando = ref(false)
-const nombre = ref('')
-/** La URL recién creada. Se muestra hasta que la persona cierre el aviso: no se puede volver a ver. */
-const urlNueva = ref('')
+const url = ref('')
+const accesos = ref<Acceso[]>([])
+const cargando = ref(true)
+const copiado = ref(false)
 
 async function cargar(): Promise<void> {
   cargando.value = true
   try {
-    const { data } = await api.get('/mcp/conector')
-    conectores.value = data.data.conectores
+    const { data } = await api.get('/oauth/conector')
+    url.value = data.url
+    accesos.value = data.accesos
   } catch {
-    toast.error('No se pudieron cargar los conectores')
+    toast.error('No se pudo cargar el conector')
   } finally {
     cargando.value = false
   }
 }
 
-async function crear(): Promise<void> {
-  if (creando.value) return
-  creando.value = true
+async function copiar(): Promise<void> {
   try {
-    const { data } = await api.post('/mcp/conector', { nombre: nombre.value.trim() || 'Claude' })
-    urlNueva.value = data.data.url
-    nombre.value = ''
-    await cargar()
-  } catch (e: unknown) {
-    toast.error((e as { response?: { data?: { message?: string } } })?.response?.data?.message ?? 'No se pudo crear')
-  } finally {
-    creando.value = false
+    await navigator.clipboard.writeText(url.value)
+    copiado.value = true
+    setTimeout(() => { copiado.value = false }, 1800)
+  } catch {
+    toast.error('No se pudo copiar')
   }
 }
 
-async function copiar(): Promise<void> {
-  await navigator.clipboard.writeText(urlNueva.value)
-  toast.success('URL copiada')
-}
-
-async function revocar(c: Conector): Promise<void> {
-  const alert = await alertController.create({
-    backdropDismiss: false,
-    header: 'Revocar conector',
-    message: `«${c.nombre}» deja de funcionar al instante y no se puede volver a activar. `
-      + 'Si lo estabas usando en Claude, vas a tener que crear otro y cambiar la URL allá.',
-    buttons: [
-      { text: 'Cancelar', role: 'cancel' },
-      {
-        text: 'Revocar',
-        role: 'destructive',
-        handler: async () => {
-          try {
-            await api.delete(`/mcp/conector/${c.id}`)
-            toast.success('Conector revocado')
-            await cargar()
-          } catch { toast.error('No se pudo revocar') }
-        },
-      },
-    ],
-  })
-  await alert.present()
+async function revocar(a: Acceso): Promise<void> {
+  try {
+    await api.delete(`/oauth/conector/${a.id}`)
+    toast.success('Acceso revocado')
+    await cargar()
+  } catch {
+    toast.error('No se pudo revocar')
+  }
 }
 
 onMounted(cargar)
 </script>
 
 <template>
-  <section>
-    <h2 class="text-base font-semibold text-ink mb-1">Conector de Claude</h2>
-    <p class="ds-hint mb-4">
-      Para usar el Sistema Interno desde <strong>Claude Duet</strong>, que corre en la nube.
-      Es de <strong>solo lectura</strong>: puede consultar, nunca modificar. Y ve exactamente lo
-      que tu rol te permite ver.
-      <br />
-      Si usás Claude Code o Claude Desktop en tu computadora, no necesitás esto: ahí va el MCP
-      local, que sí puede operar.
-    </p>
-
-    <!-- La URL recién creada: se muestra una vez y punto. -->
-    <div v-if="urlNueva" class="ds-card p-4 mb-4 border-l-4" style="border-left-color: rgb(var(--s-accent))">
-      <p class="font-medium text-ink mb-1">Copiá esta URL ahora</p>
-      <p class="ds-hint mb-2">
-        No se puede volver a ver. Pegala en Claude Duet → Ajustes → Conectores. Si la perdés,
-        revocá este conector y creá otro.
+  <section class="space-y-5">
+    <div>
+      <h2 class="text-sm font-semibold text-ink">Conector de Claude</h2>
+      <p class="mt-1 text-sm text-ink-soft">
+        Conectá Claude al Sistema Interno. Vas a entrar con tu cuenta y Claude va a poder hacer
+        exactamente lo que vos podés hacer: ni más, ni menos que lo que permite tu rol.
       </p>
-      <div class="flex gap-2 items-center">
-        <code class="flex-1 text-2xs bg-surface-2 rounded-md px-2 py-1.5 overflow-x-auto whitespace-nowrap">{{ urlNueva }}</code>
-        <button type="button" class="ds-btn-secondary shrink-0" @click="copiar">
-          <IonIcon :icon="copyOutline" class="text-[14px]" /> Copiar
-        </button>
-      </div>
-      <button type="button" class="ds-btn-ghost mt-2 text-xs" @click="urlNueva = ''">Ya la guardé</button>
     </div>
 
-    <!-- Alta -->
-    <div class="flex flex-wrap gap-2 items-end mb-4">
-      <label class="min-w-0">
-        <span class="ds-label">Nombre</span>
-        <input
-          v-model="nombre" class="ds-input h-9" maxlength="80"
-          placeholder="Duet" @keyup.enter="crear"
-        />
-      </label>
-      <button type="button" class="ds-btn-primary h-9" :disabled="creando" @click="crear">
-        <IonIcon :icon="addOutline" class="text-[14px]" />
-        {{ creando ? 'Creando…' : 'Crear conector' }}
-      </button>
-    </div>
+    <div v-if="cargando" class="ds-skeleton h-24"></div>
 
-    <!-- Listado -->
-    <div v-if="cargando" class="ds-skeleton h-20"></div>
-    <p v-else-if="!conectores.length" class="ds-hint">Todavía no creaste ninguno.</p>
-    <div v-else class="ds-card divide-y divide-line-soft">
-      <div v-for="c in conectores" :key="c.id" class="flex items-center gap-3 px-3 h-12">
-        <IonIcon :icon="linkOutline" class="text-[15px] text-ink-faint shrink-0" />
-        <div class="flex-1 min-w-0">
-          <p class="text-sm text-ink truncate">{{ c.nombre }}</p>
-          <p class="text-2xs text-ink-faint">
-            Creado {{ fmtFecha(c.createdAt) }} ·
-            <!-- «¿esto todavía se usa?» es la pregunta justo antes de revocar algo viejo. -->
-            {{ c.ultimoUsoAt ? `último uso ${fmtFecha(c.ultimoUsoAt)}` : 'nunca se usó' }}
-          </p>
+    <template v-else>
+      <div class="ds-card p-4">
+        <span class="ds-label">URL del conector</span>
+        <div class="flex items-center gap-2 mt-1">
+          <input :value="url" readonly class="ds-input font-mono text-xs flex-1 min-w-0" @focus="($event.target as HTMLInputElement).select()" />
+          <button class="ds-btn-secondary h-10 shrink-0" @click="copiar">
+            <IonIcon :icon="copiado ? checkmarkOutline : copyOutline" class="text-[14px] mr-1" />
+            {{ copiado ? 'Copiada' : 'Copiar' }}
+          </button>
         </div>
-        <span v-if="c.revocadoAt" class="ds-badge-neutral shrink-0">Revocado</span>
-        <button
-          v-else type="button" class="row-action hover:!text-danger shrink-0"
-          title="Revocar" :aria-label="`Revocar ${c.nombre}`" @click="revocar(c)"
-        >
-          <IonIcon :icon="trashOutline" class="text-[15px]" />
-        </button>
+        <p class="ds-hint mt-2">
+          Pegala en Claude como <strong>conector personalizado</strong>. Te va a pedir que inicies
+          sesión acá y que autorices el acceso. No es un secreto: es la misma para todo el equipo,
+          y lo que te identifica es tu autorización.
+        </p>
       </div>
-    </div>
+
+      <div>
+        <h3 class="text-sm font-medium text-ink mb-2">Accesos autorizados</h3>
+
+        <div v-if="!accesos.length" class="ds-card px-5 py-8 text-center">
+          <p class="text-sm text-ink-soft">Todavía no autorizaste ningún cliente.</p>
+          <p class="text-xs text-ink-faint mt-1">Cuando conectes Claude con la URL de arriba, va a aparecer acá.</p>
+        </div>
+
+        <div v-else class="ds-card divide-y divide-line-soft">
+          <div v-for="a in accesos" :key="a.id" class="flex flex-wrap items-center justify-between gap-3 px-4 py-3">
+            <div class="min-w-0">
+              <p class="text-sm font-medium text-ink truncate">{{ a.nombre }}</p>
+              <p class="text-2xs text-ink-faint">
+                Autorizado el {{ fmtFecha(a.desde) }} · última renovación {{ fmtFecha(a.ultimoUsoAt) }}
+              </p>
+            </div>
+            <button class="ds-btn-danger h-8 shrink-0" @click="revocar(a)">
+              <IonIcon :icon="trashOutline" class="text-[13px] mr-1" /> Revocar
+            </button>
+          </div>
+        </div>
+
+        <p class="ds-hint mt-2">
+          Revocar corta el acceso en el acto. Si volvés a conectar desde Claude, se crea uno nuevo.
+          Lo mismo pasa si te cambian el rol: el acceso cambia con él, sin tener que reconectar.
+        </p>
+      </div>
+    </template>
   </section>
 </template>

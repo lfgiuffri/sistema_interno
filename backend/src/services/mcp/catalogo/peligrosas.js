@@ -84,16 +84,16 @@ export default [
             + 'período. Un comprobante emitido NO se edita ni se borra: se corrige con una nota de crédito, '
             + 'y para entonces el número fiscal ya salió. Deshacer la facturación interna es anular una por '
             + 'una, con motivo, y eso NO deshace nada en Xubio.',
-        descripcion: 'PASO 2: ejecuta la facturación que se vio en abonos_facturar_preview. ⚠️ Esto EMITE en Xubio: facturar y emitir son una sola operación desde que se sacó la carga manual en el ERP. Si Xubio rechaza un comprobante, esos abonos quedan SIN facturar (no se registran a medias). Requiere el tokenConfirmacion del paso 1 y una confirmación de la persona. Es idempotente: el operationId lo genera el preview, así que repetir no duplica, y el externalId de cada comprobante impide emitir dos veces lo mismo.',
+        descripcion: 'PASO 2: ejecuta la facturación que se vio en abonos_facturar_preview. ⚠️ Esto EMITE en Xubio: facturar y emitir son una sola operación desde que se sacó la carga manual en el ERP. Si Xubio rechaza un comprobante, esos abonos quedan SIN facturar (no se registran a medias). Antes de ejecutar, el sistema le muestra a la persona qué se va a facturar y espera su OK. Es idempotente: el operationId lo genera el preview, así que repetir no duplica, y el externalId de cada comprobante impide emitir dos veces lo mismo.',
         metodo: 'POST',
         path: '/abonos/facturar',
         entrada: {
             ids: ids('Los MISMOS ids del preview.'),
             anio: { type: 'integer', description: 'El MISMO año del preview.' },
             mes: { type: 'integer', description: 'El MISMO mes del preview.' },
-            tokenConfirmacion: texto('El token que devolvió abonos_facturar_preview.')
+            operationId: texto('El operationId que devolvió abonos_facturar_preview. Es lo que hace idempotente la aplicación: repetirlo NO factura dos veces.')
         },
-        requeridos: ['ids', 'anio', 'mes', 'tokenConfirmacion']
+        requeridos: ['ids', 'anio', 'mes', 'operationId']
     },
 
     // ══ Actualización masiva de precios de abonos ══════════════════════════════
@@ -135,7 +135,7 @@ export default [
         advertencia: 'Cambia lo que se le cobra a los clientes. Cada abono queda con su precio nuevo y '
             + 'una fila en el historial de actualizaciones; no hay un botón para deshacerlo, habría que '
             + 'aplicar otro aumento en sentido contrario y quedarían las dos filas.',
-        descripcion: 'PASO 2: aplica el aumento que se vio en el preview. Requiere su tokenConfirmacion y el OK de la persona. Idempotente por operationId (lo genera el preview): repetir no aumenta dos veces. Los abonos INACTIVOS se descartan solos.',
+        descripcion: 'PASO 2: aplica el aumento que se vio en el preview. Antes de ejecutar, el sistema le muestra a la persona qué cambia y espera su OK. Idempotente por operationId (lo genera el preview): repetir no aumenta dos veces. Los abonos INACTIVOS se descartan solos.',
         metodo: 'POST',
         path: '/abonos/actualizar',
         entrada: {
@@ -144,9 +144,9 @@ export default [
             cotizacion: texto('La MISMA cotización del preview.'),
             precioUsd: texto('El MISMO precioUsd del preview.'),
             overrides: { type: 'object', description: 'Los MISMOS overrides del preview.' },
-            tokenConfirmacion: texto('El token que devolvió el preview.')
+            operationId: texto('El operationId que devolvió el preview. Es lo que hace idempotente la aplicación: repetirlo NO aplica dos veces.')
         },
-        requeridos: ['ids', 'tokenConfirmacion']
+        requeridos: ['ids', 'operationId']
     },
 
     // ══ Actualización masiva de sueldos ════════════════════════════════════════
@@ -183,16 +183,16 @@ export default [
         camposClave: ['ids', 'porcentaje', 'overrides'],
         advertencia: 'Cambia la remuneración de varias personas a la vez y deja un registro por cada una '
             + 'en el historial de sueldos. El vigente de cada empleado pasa a ser el nuevo valor.',
-        descripcion: 'PASO 2: aplica el aumento de sueldos del preview. Requiere su tokenConfirmacion y el OK de la persona.',
+        descripcion: 'PASO 2: aplica el aumento de sueldos del preview. Antes de ejecutar, el sistema le muestra a la persona qué cambia y espera su OK.',
         metodo: 'POST',
         path: '/sueldos/actualizar',
         entrada: {
             ids: ids('Los MISMOS ids del preview.'),
             porcentaje: texto('El MISMO porcentaje del preview.'),
             overrides: { type: 'object', description: 'Los MISMOS overrides del preview.' },
-            tokenConfirmacion: texto('El token que devolvió el preview.')
+            operationId: texto('El operationId que devolvió el preview. Es lo que hace idempotente la aplicación: repetirlo NO aplica dos veces.')
         },
-        requeridos: ['ids', 'porcentaje', 'tokenConfirmacion']
+        requeridos: ['ids', 'porcentaje', 'operationId']
     },
 
     // ══ Aumentos programados (multi-mes) ═══════════════════════════════════════
@@ -248,7 +248,7 @@ export default [
         advertencia: 'Escribe sueldos en MESES FUTUROS y REEMPLAZA por mes calendario lo que ya hubiera '
             + 'cargado ahí. Mirá en el resumen la lista de meses pisados: eso es trabajo de otra persona '
             + 'que se sobrescribe.',
-        descripcion: 'PASO 2: aplica los aumentos programados del preview. Requiere su tokenConfirmacion y el OK de la persona.',
+        descripcion: 'PASO 2: aplica los aumentos programados del preview. Antes de ejecutar, el sistema le muestra a la persona qué cambia y espera su OK.',
         metodo: 'POST',
         path: '/sueldos/aumentos',
         entrada: {
@@ -256,9 +256,9 @@ export default [
             baseAnio: { type: 'integer', description: 'El MISMO año base.' },
             baseMes: { type: 'integer', description: 'El MISMO mes base.' },
             lineas: { type: 'array', description: 'Las MISMAS líneas del preview.', items: { type: 'object' } },
-            tokenConfirmacion: texto('El token que devolvió el preview.')
+            operationId: texto('El operationId que devolvió el preview. Es lo que hace idempotente la aplicación: repetirlo NO aplica dos veces.')
         },
-        requeridos: ['ids', 'baseAnio', 'baseMes', 'lineas', 'tokenConfirmacion']
+        requeridos: ['ids', 'baseAnio', 'baseMes', 'lineas', 'operationId']
     },
 
     // ══ FullGlass: SQL masivo ══════════════════════════════════════════════════
@@ -330,7 +330,7 @@ export default [
         advertencia: 'Esto corre SQL contra las bases de producción de los clientes. Un ALTER no se '
             + 'puede deshacer: MySQL hace commit implícito en DDL. La red es el canario (una base por '
             + 'servidor y se frena hasta que una persona apruebe), no la posibilidad de volver atrás.',
-        descripcion: 'PASO 2: encola el SQL. Corre primero el CANARIO en una sola base por servidor y queda esperando aprobación humana (fullglass_canario_aprobar) antes de seguir con el resto. Requiere el tokenConfirmacion del preview y el OK de la persona. Si el análisis detectó sentencias catastróficas hay que mandar además confirmacion="CONFIRMO". Un servidor sin contacto NO se encola: su trabajo nace en error.',
+        descripcion: 'PASO 2: encola el SQL. Corre primero el CANARIO en una sola base por servidor y queda esperando aprobación humana (fullglass_canario_aprobar) antes de seguir con el resto. Antes de encolar, el sistema le muestra a la persona qué servidores y qué SQL, y espera su OK. Si el análisis detectó sentencias catastróficas hay que mandar además confirmacion="CONFIRMO". Un servidor sin contacto NO se encola: su trabajo nace en error.',
         metodo: 'POST',
         path: '/mantenimiento/trabajos',
         cuerpoFijo: { tipo: 'sql' },
@@ -338,56 +338,12 @@ export default [
             sql: texto('El MISMO SQL del preview.'),
             servidorIds: ids('Los MISMOS servidores del preview.'),
             sitios: { type: 'array', items: { type: 'string' }, description: 'Los MISMOS clientes del preview.' },
-            confirmacion: texto('Escribir "CONFIRMO" si el análisis detectó sentencias catastróficas.'),
-            tokenConfirmacion: texto('El token que devolvió fullglass_sql_preview.')
+            confirmacion: texto('Escribir "CONFIRMO" si el análisis detectó sentencias catastróficas.')
         },
-        requeridos: ['sql', 'servidorIds', 'tokenConfirmacion']
+        requeridos: ['sql', 'servidorIds', 'operationId']
     },
 
     // ══ FullGlass: deploy ══════════════════════════════════════════════════════
-    {
-        nombre: 'fullglass_deploy_preview',
-        capability: 'servidores:deploy-ejecutar',
-        escribe: false,
-        peligrosa: true,
-        emiteTokenPara: 'fullglass_deploy_lanzar',
-        camposClave: ['servidorIds', 'entorno'],
-        soloContexto: true,
-        descripcion: 'PASO 1 del deploy de FullGlass. No hay nada que calcular: muestra a qué servidores les llegaría el deploy, en qué estado están y de qué entorno, y devuelve el token para el paso 2.',
-        entrada: {
-            servidorIds: ids('Servidores donde desplegar.'),
-            entorno: opcion(['produccion', 'desarrollo'], 'Qué entorno desplegar.')
-        },
-        requeridos: ['servidorIds', 'entorno'],
-        /**
-         * Lee el estado real de cada servidor: un deploy a uno sin contacto nace en error y
-         * conviene verlo ANTES de confirmar, no después en el historial.
-         * @param {object} args - Argumentos.
-         * @param {Function} api - Helper de API.
-         * @returns {Promise<object>} Servidores con su estado.
-         */
-        contexto: async (args, api) => {
-            const servidores = [];
-            for (const sid of args.servidorIds || []) {
-                try {
-                    const srv = await api('GET', `/mantenimiento/servidores/${sid}`);
-                    servidores.push({ nombre: srv?.nombre || `servidor ${sid}`, estado: srv?.estado, fullglass: !!srv?.tieneFullglass });
-                } catch (e) { servidores.push({ nombre: `servidor ${sid}`, error: e.message }); }
-            }
-            return { servidores };
-        },
-        resumir: (_data, a, ctx) => {
-            const srv = ctx?.servidores || [];
-            const sinContacto = srv.filter(s => s.estado && s.estado !== 'online');
-            const sinFullglass = srv.filter(s => s.fullglass === false);
-            return [
-                `Deploy de FullGlass — entorno: ${a.entorno.toUpperCase()}`,
-                `\nServidores (${srv.length}):\n${muestra(srv.map(s => `${s.nombre}${s.estado ? ` [${s.estado}]` : ''}${s.fullglass === false ? ' ⚠️ NO aloja FullGlass' : ''}${s.error ? ` ⚠️ ${s.error}` : ''}`))}`,
-                sinContacto.length ? `\n⚠️ ${sinContacto.length} servidor(es) sin contacto: su trabajo va a nacer en error, no se va a encolar.` : '',
-                sinFullglass.length ? `\n⚠️ ${sinFullglass.length} servidor(es) no están marcados como que alojan FullGlass.` : ''
-            ].filter(Boolean).join('\n');
-        }
-    },
     {
         nombre: 'fullglass_deploy_lanzar',
         capability: 'servidores:deploy-ejecutar',
@@ -398,16 +354,15 @@ export default [
         advertencia: 'El comando de deploy corre COMO ROOT en el VPS del cliente. Lo que haga es lo que '
             + 'esté configurado en ese servidor, no algo que se decida acá. Si sale mal, el sitio del '
             + 'cliente queda roto hasta que alguien entre a arreglarlo.',
-        descripcion: 'PASO 2: dispara el deploy en los servidores del preview. Requiere su tokenConfirmacion y el OK de la persona. El comando se COPIA al trabajo al lanzarlo: si alguien lo edita mientras tanto, corre el que se aprobó.',
+        descripcion: 'PASO 2: dispara el deploy en los servidores del preview. Antes de ejecutar, el sistema le muestra a la persona qué cambia y espera su OK. El comando se COPIA al trabajo al lanzarlo: si alguien lo edita mientras tanto, corre el que se aprobó.',
         metodo: 'POST',
         path: '/mantenimiento/trabajos',
         cuerpoFijo: { tipo: 'deploy' },
         entrada: {
             servidorIds: ids('Los MISMOS servidores del preview.'),
-            entorno: opcion(['produccion', 'desarrollo'], 'El MISMO entorno del preview.'),
-            tokenConfirmacion: texto('El token que devolvió fullglass_deploy_preview.')
+            entorno: opcion(['produccion', 'desarrollo'], 'El MISMO entorno del preview.')
         },
-        requeridos: ['servidorIds', 'entorno', 'tokenConfirmacion']
+        requeridos: ['servidorIds', 'entorno', 'operationId']
     },
 
     // ══ FullGlass: cambio de rama ══════════════════════════════════════════════

@@ -98,15 +98,6 @@ export const buildOpenApiSpec = () => ({
         '/xubio/emisiones/{id}': { get: op('Detalle de una emisión con el payload exacto que se mandó y la respuesta de Xubio. Es la única respuesta confiable a «¿qué le mandamos?»: el abono, la cotización y el catálogo de Xubio ya se movieron (xubio:read)', 'Xubio', auth) },
         '/xubio/emisiones/{id}/resolver': { patch: op('Destraba a mano una emisión que quedó en `enviando`. Existe porque sin él una emisión interrumpida bloquea ese cliente y ese mes para siempre. NO adivina: una persona mira Xubio y declara `emitido` o `error`, con una nota obligatoria, y queda marcado `resueltoAMano` (xubio:emitir)', 'Xubio', auth) },
         '/xubio/preparacion': { get: op('Qué falta para poder emitir: cuántos clientes, servicios, áreas y formas están mapeados y cuántos no, más los campos obligatorios que Xubio no documenta. Los conteos son datos NUESTROS y salen aunque Xubio esté caído; solo las sugerencias por nombre degradan (xubio:read)', 'Xubio', auth) },
-        '/mcp/instalar.sh': { get: op('Instalador del cliente MCP, en bash. PÚBLICO: quien lo corre todavía no tiene token y el script es el que se lo va a pedir. Se le inyecta la URL de la API al servirlo', 'MCP') },
-        '/mcp/version': { get: op('Versión, tamaño y sha256 del paquete del cliente MCP. Público: lo usa el instalador para verificar la descarga', 'MCP') },
-        '/mcp/conector': {
-            get: op('Mis conectores remotos de Claude (sesión, SIN capability: el alcance es duro por userId, como /me). No devuelve el token: vive hasheado y se muestra una sola vez al crearlo', 'MCP', auth),
-            post: op('Crea un conector remoto y devuelve la URL COMPLETA una sola vez. Es de SOLO LECTURA y ve lo que el rol del dueño permite. Tope de 5 activos por persona', 'MCP', auth)
-        },
-        '/mcp/conector/{id}': { delete: op('Revoca un conector MÍO. Vale al instante: el token se valida contra la base en cada pedido. Un id ajeno da 404, no 403', 'MCP', auth) },
-        '/mcp/remoto/{token}': { post: op('El endpoint que habla MCP (Streamable HTTP, sin estado) para Claude Duet, que corre en la nube y no puede alcanzar un proceso local. ⚠️ SOLO LECTURA, garantizado por tres puertas: el filtro del catálogo, el verbo GET literal y requireCapability. Se autentica con el token del conector en la URL —un conector de Claude no admite headers a medida— y por eso `redactarUrl` lo tacha antes de persistirlo. Público en el sentido de que no pasa por verifyAccessToken, igual que /agente y /portal', 'MCP') },
-        '/mcp/paquete.tgz': { get: op('El cliente MCP empaquetado (.tgz con prefijo `package/`). Requiere SESIÓN pero ninguna capability: es una herramienta de trabajo, como /me. No es público porque el catálogo describe en detalle cómo opera la empresa', 'MCP', auth) },
         '/users': {
             get: op('Listar usuarios (paginado, búsqueda)', 'Usuarios', auth),
             post: op('Crear usuario', 'Usuarios', auth)
@@ -332,6 +323,14 @@ export const buildOpenApiSpec = () => ({
         '/sueldos/actualizar': { post: op('Aplicar actualización por %', 'Sueldos', auth) },
         '/sueldos/aumentos/preview': { post: op('Preview de aumentos multi-mes: matriz + registros que se PISAN', 'Sueldos', auth) },
         '/sueldos/aumentos': { post: op('Aplicar aumentos (trx secuencial; % sobre mes base, no encadenados)', 'Sueldos', auth) },
+        // ── MCP y su servidor OAuth ──
+        '/mcp': { post: op('El endpoint MCP (Streamable HTTP). Autenticado con OAuth (Bearer); sin token contesta 401 con el `WWW-Authenticate` que arranca el flujo. Publica el catálogo filtrado por el rol de quien autorizó: 231 herramientas con el comodín, menos con un rol acotado. Las peligrosas piden confirmación a una persona por elicitación y, si el cliente no sabe elicitar, NO se ejecutan', 'MCP') },
+        '/oauth/register': { post: op('Registro dinámico de cliente OAuth (RFC 7591). Público: así lo define el RFC y es lo que permite que conectar sea apretar un botón. Un client_id por sí solo no abre ningún dato: hace falta que una persona autorice', 'MCP') },
+        '/oauth/authorize': { get: op('Inicio del flujo. Valida y redirige a la pantalla de consentimiento. PKCE obligatorio (solo S256). ⚠️ Un redirect_uri no declarado NO se redirige: el error se muestra acá, porque redirigirlo sería mandar a la persona al destino que eligió quien armó el link', 'MCP') },
+        '/oauth/token': { post: op('Canje del código y rotación del refresh. ⚠️ Acepta `application/x-www-form-urlencoded`, no JSON: un 415 acá rompe el flujo. Reusar un refresh ya rotado revoca la familia entera', 'MCP') },
+        '/oauth/revoke': { post: op('Revocación (RFC 7009). Contesta 200 siempre, incluso si el token no existía: el RFC lo pide así para no convertirlo en un oráculo de qué tokens son válidos', 'MCP') },
+        '/oauth/conector': { get: op('La URL del conector y mis autorizaciones vigentes, agrupadas por familia de rotación. Sin capability, como /me: el alcance es duro por userId', 'MCP', auth) },
+        '/oauth/conector/{id}': { delete: op('Corta una autorización MÍA. Vale en el acto', 'MCP', auth) },
         '/sueldos/planificacion': {
             get: op('Matriz empleado × cuenta del período (default: mes anterior). En los períodos de MAYO y NOVIEMBRE suma el bloque `aguinaldo` (SAC), que se cobra en junio y diciembre: sale de las mismas cuentas y del mismo disponible. El monto de cada fila es la mitad de la MEJOR remuneración del semestre HASTA el mes del período (ene-may / jul-nov: el sueldo del mes en que se cobra todavía no se devengó), prorrateada por antigüedad, y es una REFERENCIA calculada igual que `sueldoDelMes` — no se persiste. Solo aparecen los empleados con `generaAguinaldo`', 'Sueldos', auth),
             put: op('Guardar matriz (fechaPago se conserva; monto 0 borra la celda). Cada celda lleva su `concepto` (`sueldo` | `aguinaldo`); sin él se asume `sueldo`. Una celda de aguinaldo en un período que no lo devenga se descarta', 'Sueldos', auth)

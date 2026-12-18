@@ -125,6 +125,26 @@ export const abmCatalogo = ({ clave, basePath, cap, singular, campos = {}, notaB
         path: `${basePath}/{id}`,
         entrada: { id: id('Id.') },
         requeridos: ['id'],
-        resumir: (_d, a) => `Se elimina el id ${a.id}. Es baja lógica: se puede restaurar con ${clave}_restaurar.`
+        // ⚠️ Lee el NOMBRE antes de preguntar. Un cuadro de confirmación que dice «se elimina
+        // el id 743» le pide a una persona que apruebe algo que no puede verificar: para
+        // saber qué es ese id tendría que ir a buscarlo, y nadie lo hace. La regla de la casa
+        // es que la confirmación nombre lo que se borra.
+        contexto: async (a, api) => {
+            // `sinVer` = este catálogo no tiene GET /{base}/{id} (cuentas de pago no lo
+            // tiene). Ahí el nombre sale del listado, que es más caro pero existe siempre.
+            try {
+                if (!sinVer) return { fila: await api('GET', `${basePath}/${a.id}`) };
+                const filas = await api('GET', `${basePath}?limit=200`);
+                const lista = Array.isArray(filas) ? filas : (filas?.rows || filas?.data || []);
+                return { fila: lista.find(f => Number(f.id) === Number(a.id)) || null };
+            } catch { return { fila: null }; }
+        },
+        resumir: (_d, a, ctx) => {
+            const f = ctx?.fila;
+            // Sin nombre se dice el id Y que no se pudo leer: callarlo haría parecer que el
+            // id es todo lo que hay, cuando en realidad la lectura falló.
+            const quien = f?.nombre ? `«${f.nombre}» (id ${a.id})` : `el id ${a.id} (no se pudo leer su nombre)`;
+            return `Se elimina ${quien}. Es baja lógica: se puede restaurar con ${clave}_restaurar.`;
+        }
     }
 ];

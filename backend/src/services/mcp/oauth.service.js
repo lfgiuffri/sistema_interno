@@ -86,7 +86,7 @@ const igualSeguro = (a, b) => {
  * @returns {object} El documento de metadata.
  */
 export const metadataRecurso = (base) => ({
-    resource: `${base}/mcp/sse`,
+    resource: `${base}/mcp`,
     authorization_servers: [base.replace(/\/api$/, '')],
     scopes_supported: [SCOPE_MCP, SCOPE_OFFLINE],
     bearer_methods_supported: ['header'],

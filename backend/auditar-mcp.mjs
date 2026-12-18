@@ -17,15 +17,16 @@
  *
  * Salida distinta de 0 si hay algo no previsto → sirve como chequeo en CI.
  *
- * Uso:  npm run auditar
+ * Uso:  cd backend && npm run auditar
  */
 
 import { readFileSync, readdirSync, existsSync } from 'fs';
 import { dirname, join, resolve } from 'path';
-import { fileURLToPath } from 'url';
+import { fileURLToPath, pathToFileURL } from 'url';
 
-const RAIZ = resolve(dirname(fileURLToPath(import.meta.url)), '..');
-const SRC = join(RAIZ, 'backend/src');
+// Vive junto al backend desde que el catálogo se mudó acá (se retiró el paquete `mcp/`).
+const RAIZ = dirname(fileURLToPath(import.meta.url));
+const SRC = join(RAIZ, 'src');
 
 /**
  * Rutas que a propósito NO tienen herramienta, con el motivo.
@@ -117,7 +118,7 @@ const rutasDelBackend = () => {
 };
 
 const rutas = rutasDelBackend();
-const { default: catalogo } = await import(join(RAIZ, 'mcp/src/catalogo/index.js'));
+const { default: catalogo } = await import(pathToFileURL(join(SRC, 'services/mcp/catalogo/index.js')).href);
 
 // ── Dirección 1: rutas sin herramienta ───────────────────────────────────────
 const enCatalogo = new Set(catalogo.map(h => `${h.metodo || 'GET'} ${norm(h.path)}`));

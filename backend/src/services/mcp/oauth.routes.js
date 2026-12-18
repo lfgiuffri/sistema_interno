@@ -26,6 +26,9 @@ import jwt from 'jsonwebtoken';
 
 import { authRateLimit, verifyAccessToken } from '../../middlewares/index.js';
 import { getModels } from '../../database.js';
+// Las rutas de OAuth contestan la forma de los RFC, pero las de administración («mis
+// autorizaciones») son de la app y sí van con el envelope del sistema.
+import { responseManager } from '../../libs/responseManager.js';
 import {
     canjearCodigo, emitirCodigo, metadataRecurso, metadataServidor,
     registrarCliente, revocar, rotarRefresh, validarAutorizacion
@@ -248,6 +251,75 @@ router.post('/token', authRateLimit, async (req, res) => {
 router.post('/revoke', authRateLimit, async (req, res) => {
     try { await revocar(modelos(req), String(req.body?.token || '')); } catch { /* 200 igual */ }
     return res.status(200).json({});
+});
+
+// ─────────────────────── Mis autorizaciones (el «conector») ───────────────────────
+
+/**
+ * GET /oauth/conector — la URL para pegar en Claude y mis autorizaciones vigentes.
+ *
+ * Exige sesión y NO capability, igual que `/me`: el alcance es duro por `userId` y pedir una
+ * obligaría a repartir un permiso nuevo para que cada uno conecte su propio Claude.
+ *
+ * ⚠️ Con OAuth esto cambió de naturaleza y conviene no confundirlo con lo de antes: ya no se
+ * «crean» conectores ni hay un secreto que copiar una sola vez. La URL es PÚBLICA y la misma
+ * para todos —lo que identifica a cada quien es la autorización que concede al conectarse—,
+ * así que acá no hay nada que guardar con cuidado. Lo que sí se administra es qué
+ * autorizaciones siguen vivas y cortarlas.
+ */
+router.get('/conector', verifyAccessToken, async (req, res) => {
+    try {
+        const models = modelos(req);
+        const filas = await models.OauthRefreshToken.findAll({
+            where: { userId: req.user.id, revocadoAt: null },
+            include: [],
+            order: [['id', 'DESC']],
+            limit: 50
+        });
+        // Se agrupa por FAMILIA: una sesión que se renovó veinte veces son veinte filas y una
+        // sola autorización. Mostrar las veinte haría ilegible la única pregunta que importa,
+        // que es «¿qué accesos tengo abiertos?».
+        const porFamilia = new Map();
+        for (const f of filas) {
+            const clave = f.familiaId ?? f.id;
+            const previo = porFamilia.get(clave);
+            if (!previo || new Date(f.createdAt) > new Date(previo.ultimoUsoAt)) {
+                porFamilia.set(clave, {
+                    id: clave,
+                    clientId: f.clientId,
+                    ultimoUsoAt: f.createdAt,
+                    desde: previo?.desde || f.createdAt,
+                    expiraAt: f.expiresAt
+                });
+            }
+        }
+        const clientes = await models.OauthClient.findAll({ attributes: ['clientId', 'clientName'], raw: true });
+        const nombres = Object.fromEntries(clientes.map(c => [c.clientId, c.clientName]));
+
+        return await responseManager(200, {
+            url: `${apiUrl()}/mcp`,
+            accesos: [...porFamilia.values()].map(a => ({ ...a, nombre: nombres[a.clientId] || 'Cliente MCP' }))
+        }, req, res, false);
+    } catch (e) { return responseManager(500, e.message, req, res, true); }
+});
+
+/**
+ * DELETE /oauth/conector/:id — corta una autorización MÍA.
+ *
+ * El `userId` va en el WHERE y no se chequea después: así un id ajeno no devuelve «no es
+ * tuyo» —que confirmaría que existe— sino simplemente que no se encontró.
+ */
+router.delete('/conector/:id', verifyAccessToken, async (req, res) => {
+    try {
+        const models = modelos(req);
+        const familia = Number(req.params.id);
+        const [n] = await models.OauthRefreshToken.update(
+            { revocadoAt: new Date() },
+            { where: { familiaId: familia, userId: req.user.id, revocadoAt: null } }
+        );
+        if (!n) return await responseManager(404, 'No se encontró esa autorización', req, res, false);
+        return await responseManager(200, { revocadas: n }, req, res, false);
+    } catch (e) { return responseManager(500, e.message, req, res, true); }
 });
 
 export default router;
