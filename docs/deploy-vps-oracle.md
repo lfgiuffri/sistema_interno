@@ -409,6 +409,50 @@ El log de nginx dice exactamente cuál de los dos casos es:
 Ojo con el ORDEN del runbook: nginx (paso 7) asume que el frontend ya está compilado
 (paso 6). Si se configura nginx antes de compilar, la raíz da 403.
 
+## Conector MCP con OAuth (2026-12-18)
+
+El conector remoto se autentica con **OAuth**, no con un token en la URL. Dos cosas del
+servidor tienen que estar bien o Claude no se conecta, y el síntoma no nombra ninguna.
+
+### nginx: el descubrimiento vive en la RAÍZ
+
+El RFC 9728 arma la URL de la metadata insertando `/.well-known/...` **antes** del path del
+recurso, así que Claude pide `https://sys.positivemedia.com.ar/.well-known/oauth-protected-resource/api/mcp/sse`.
+Ahí nginx sirve el **frontend**, que contesta el `index.html` de la PWA: Claude recibe HTML
+donde espera JSON y abandona sin decir por qué.
+
+```nginx
+# ANTES del location / que sirve el frontend.
+location /.well-known/ {
+    proxy_pass http://127.0.0.1:3010;
+    proxy_set_header Host $host;
+    proxy_set_header X-Forwarded-Proto $scheme;
+}
+```
+
+Para comprobarlo, desde afuera del servidor:
+
+```bash
+curl -s https://sys.positivemedia.com.ar/.well-known/oauth-protected-resource | jq .
+curl -s https://sys.positivemedia.com.ar/.well-known/oauth-authorization-server | jq .
+```
+
+Las dos tienen que devolver **JSON**. Si vuelve `<!doctype html>`, falta la regla.
+
+### Las dos variables
+
+| Variable | Para qué | Si falta |
+|---|---|---|
+| `PUBLIC_API_URL` | Es el `resource` que se publica y **tiene que coincidir exacto** con la URL que la persona pega en Claude, path incluido. | Claude compara, no coincide, y abandona el flujo. |
+| `PUBLIC_APP_URL` | Adónde se manda la pantalla de consentimiento. En producción es el dominio pelado. | Cae al origen de la API; si algún día el frontend se sirve de otro lado, la persona llega a un 404 en vez del login. |
+
+⚠️ **HTTPS en el 443, sin excepción.** Anthropic documenta que Claude no se conecta a una URL
+con otro puerto. Un conector en `:8443` no falla con un mensaje claro: no conecta y nada más.
+
+⚠️ El token de acceso del conector lleva `type: 'mcp_access'` y el id del usuario en `sub`.
+Son los dos cerrojos que impiden que sirva como sesión de la app, los mismos del portal de
+clientes. Si alguna vez se toca `verifyAccessToken`, M30.7 es el test que lo cuida.
+
 ## Watchdog externo
 
 El módulo de Mantenimiento vigila los servidores y los sitios **desde adentro** de esta app. Falta lo obvio: **quién vigila a esta app**. Si el VPS se cae, se cae el monitoreo con él y nadie avisa.

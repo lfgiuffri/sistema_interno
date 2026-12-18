@@ -28,6 +28,7 @@ import agenteRoutes from './modules/mantenimiento/routes/agente.routes.js';
 import portalRoutes from './services/portal/portal.routes.js';
 import healthRoutes from './kernel/registry/routes/health.routes.js';
 import mcpRoutes from './services/mcp/mcp.routes.js';
+import oauthRoutes from './services/mcp/oauth.routes.js';
 
 const router = Router();
 
@@ -72,6 +73,12 @@ router.use('/agente', agenteRoutes);
 // `verifyAccessToken` porque el instalador es público —quien lo corre todavía no tiene token—
 // y cada ruta decide adentro: el paquete sí exige sesión. Ver services/mcp/mcp.routes.js.
 router.use('/mcp', mcpRoutes);
+
+// OAUTH del conector MCP: va FUERA de `verifyAccessToken` porque quien llama es Claude desde
+// la nube y todavía no tiene sesión — es el flujo que se la va a dar. Las dos rutas que SÍ
+// exigen sesión (ver el pedido y aprobarlo) la piden adentro, con su propio middleware.
+// ⚠️ No usa el envelope `responseManager`: Claude espera la forma de los RFC. Ver el archivo.
+router.use('/oauth', oauthRoutes);
 
 // PORTAL DE CLIENTES: quien llama es un cliente, no un usuario interno. Va FUERA de
 // `verifyAccessToken` (mismo criterio que /auth y /agente) porque se autentica con su propio

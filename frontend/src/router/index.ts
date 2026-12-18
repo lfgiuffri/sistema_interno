@@ -32,6 +32,16 @@ const inicio = (): string => (enHostDePortal() ? '/portal' : '/panel')
 const routes: RouteRecordRaw[] = [
   { path: '/', redirect: inicio },
   {
+    path: '/oauth/autorizar',
+    name: 'OauthAutorizar',
+    component: () => import('@/views/OauthAutorizarPage.vue'),
+    // Fuera del AppShell a propósito: es una decisión puntual que llega por un redirect de
+    // Claude, no un lugar del que se navegue a otro lado. El menú al costado invitaría a
+    // irse justo cuando hay un pedido esperando respuesta.
+    meta: { auth: true },
+  },
+  {
+  
     path: '/login',
     name: 'Login',
     component: () => import('@/views/LoginPage.vue'),
@@ -174,7 +184,17 @@ router.beforeEach(async (to, _from, next) => {
   const auth = useAuthStore()
   auth.ensureInitialized()
 
-  if (to.meta.auth && !auth.isAuthenticated) return next('/login')
+  // ⚠️ El destino se CONSERVA al mandar al login. Sin esto, quien llega a autorizar el
+  // conector de Claude sin sesión abierta se loguea y aparece en el panel: el pedido de
+  // autorización se perdió en el camino y el flujo muere sin decir nada.
+  // ⚠️ El valor va SIN codificar a mano: vue-router lo serializa y lo vuelve a parsear solo,
+  // y codificarlo acá daría doble codificación (el `%` se vuelve `%25`) y una ruta literal
+  // rota. Eso deja una condición: un `volverA` que contenga `&` se cortaría ahí. Hoy el único
+  // caso es `/oauth/autorizar?pedido=<JWT>`, y un JWT es base64url (`A-Za-z0-9-_.`), así que
+  // no tiene `&`. Si algún día se usa para otra ruta, verificarlo.
+  if (to.meta.auth && !auth.isAuthenticated) {
+    return next(to.fullPath === '/panel' ? '/login' : { path: '/login', query: { volverA: to.fullPath } })
+  }
   if (to.meta.guest && auth.isAuthenticated) return next(await destinoInicial())
 
   // Ir al panel sin permiso para verlo (link viejo, favorito o el redirect por defecto)

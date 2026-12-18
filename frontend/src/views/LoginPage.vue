@@ -6,13 +6,14 @@
  * columna única en mobile. Estados completos: cargando, error inline y paso MFA.
  */
 import { ref, computed } from 'vue'
-import { useRouter } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { IonPage, IonContent, IonIcon } from '@ionic/vue'
 import { arrowForwardOutline, keyOutline, chevronBackOutline } from 'ionicons/icons'
 import { useAuthStore } from '@/stores/auth'
 import { useMeStore } from '@/stores/me'
 
 const router = useRouter()
+const route = useRoute()
 const authStore = useAuthStore()
 const meStore = useMeStore()
 
@@ -31,7 +32,13 @@ const canSubmit = computed(() =>
 /** Entra al área de trabajo tras una sesión emitida. */
 async function enter(): Promise<void> {
   await meStore.loadContext()
-  router.replace('/panel')
+  // `volverA` lo pone el guard cuando alguien llega a una ruta con sesión vencida; hoy el
+  // caso que importa es autorizar el conector de Claude. Se exige que sea una ruta INTERNA
+  // («/» y no «//»): un `volverA` apuntando afuera convertiría el login en un trampolín
+  // para mandar gente a cualquier lado desde un dominio de confianza.
+  const volverA = String(route.query.volverA || '')
+  const seguro = volverA.startsWith('/') && !volverA.startsWith('//')
+  router.replace(seguro ? volverA : '/panel')
 }
 
 async function submit(): Promise<void> {

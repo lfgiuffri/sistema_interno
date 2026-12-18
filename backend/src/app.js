@@ -7,6 +7,7 @@ import cors from "cors";
 import { apiReference } from "@scalar/express-api-reference";
 import { globalRateLimit } from "./middlewares/index.js";
 import routes from "./routes.js";
+import { wellKnownRouter } from './services/mcp/oauth.routes.js';
 import { buildOpenApiSpec } from "./services/openapi/openapi.service.js";
 
 const app = express();
@@ -91,6 +92,13 @@ app.use('/api/docs', (req, res, next) => {
 }, (req, res) => apiReference({ url: '/api/openapi.json', nonce: res.locals.scalarNonce })(req, res));
 
 // Aplicar todas las rutas
+// DESCUBRIMIENTO DE OAUTH: va en la raíz del dominio y no bajo `/api` porque el RFC 9728
+// deriva la URL de la metadata insertando `/.well-known/...` ANTES del path del recurso.
+// ⚠️ En producción nginx sirve el frontend en la raíz: sin una regla que mande `/.well-known/`
+// al backend, Claude no descubre nada y el conector no se puede conectar — sin un error que
+// lo diga. Ver docs/deploy-vps-oracle.md.
+app.use('/.well-known', wellKnownRouter());
+
 app.use('/api', routes);
 
 app.get('/api/', (req, res) => {

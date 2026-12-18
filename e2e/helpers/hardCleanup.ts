@@ -63,7 +63,17 @@ export async function hardDeleteByPath(cleanupPath: string): Promise<void> {
       'sitios': 'sitios_web',
       'incidencias': 'incidencias',
     };
-    // Webhooks: el DELETE de la API es soft, y una suscripción de prueba que sobrevive
+    // OAuth: los clientes los crea el REGISTRO DINÁMICO, así que no hay endpoint que los
+  // borre — cada corrida de M30 dejaría uno más. Sus códigos y refresh cuelgan del clientId.
+  if (parts[0] === 'oauth' && parts[1] === 'clients' && parts[2]) {
+    const clientId = parts[2];
+    await conn.query('DELETE FROM oauth_refresh_tokens WHERE clientId = ?', [clientId]);
+    await conn.query('DELETE FROM oauth_codes WHERE clientId = ?', [clientId]);
+    await conn.query('DELETE FROM oauth_clients WHERE clientId = ?', [clientId]);
+    return;
+  }
+
+  // Webhooks: el DELETE de la API es soft, y una suscripción de prueba que sobrevive
     // engorda la tabla igual que las 232 formas de facturación. Las entregas van primero (FK).
     if (parts[0] === 'webhooks' && parts[1] === 'subscriptions' && parts[2]) {
       const id = Number(parts[2]);
