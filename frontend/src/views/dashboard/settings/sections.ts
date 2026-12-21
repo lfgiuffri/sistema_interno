@@ -49,11 +49,13 @@ export const SETTINGS_SECTIONS: SettingsSectionDef[] = [
     component: NotificationsSection,
   },
   {
-    // Va junto a «Mi cuenta» y no en Administración: el conector es PERSONAL —cada uno crea
-    // el suyo y ve lo que su rol permite— así que no necesita ninguna capability.
+    // Va junto a «Mi cuenta» y no en Administración: el conector es PERSONAL —cada uno
+    // autoriza el suyo y ve lo que su rol permite— así que no necesita ninguna capability.
     id: 'conector',
     label: 'Conector de Claude',
-    description: 'Usar el sistema desde Claude Duet (solo lectura)',
+    // Desde la unificación (2026-12-18) ya no es «solo lectura» ni es de Duet en particular:
+    // es EL MCP, sirve a cualquier cliente y también escribe.
+    description: 'Usar el sistema desde Claude',
     icon: linkOutline,
     component: ConectorSection,
   },

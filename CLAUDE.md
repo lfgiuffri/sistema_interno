@@ -1463,7 +1463,17 @@ Expone la API como herramientas de Claude. Doc completa en `docs/mcp.md`.
   frontend, y Claude recibiría HTML donde espera JSON), y el servidor tiene que ser alcanzable
   por **HTTPS en el 443** — Anthropic no se conecta a otro puerto. Ninguna de las dos falla con
   un mensaje que las nombre. Ver `docs/deploy-vps-oracle.md`.
-- Tests **M30** (OAuth, 9) y **M31** (el MCP, 8, hablando con un cliente MCP de verdad).
+- ⚠️ **La pantalla del conector leía la respuesta un nivel de más y llegó así a producción**
+  (2026-12-21): axios entrega el cuerpo en `data`, y ese cuerpo es el **envelope** del sistema,
+  así que el payload está en **`data.data`**. Con `data.accesos` el arreglo quedaba en
+  `undefined`, el `.length` del template tiraba, y el render moría **después del encabezado**:
+  se veía el título y el resto en blanco. Lo grave es qué NO lo agarró — `vue-tsc` verde (la
+  respuesta de axios no está tipada), `npm run build` verde, la suite de API verde (el endpoint
+  contestaba 200 y bien); el error solo salía por la consola del navegador. Lo cubre **M31.U1**,
+  que afirma que el CONTENIDO está y no solo que no hay errores: un test que mirara la consola
+  pasaría con media pantalla en blanco. Verificado volviendo a poner el bug.
+- Tests **M30** (OAuth, 9), **M31** (el MCP, 8, hablando con un cliente MCP de verdad) y
+  **M31.U1** (que la pantalla del conector renderiza).
 
 ## Panel vs Estadísticas (2026-08-12)
 

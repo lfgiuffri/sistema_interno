@@ -37,9 +37,16 @@ const copiado = ref(false)
 async function cargar(): Promise<void> {
   cargando.value = true
   try {
+    // ⚠️ DOS niveles: axios entrega el cuerpo en `data`, y ese cuerpo es el envelope del
+    // sistema (`{ success, code, message, data }`), así que el payload está en `data.data`.
+    // Leer `data.accesos` da `undefined`, y un `undefined.length` en el template mata el
+    // render DESPUÉS del encabezado: se ve el título y el resto en blanco, sin que la
+    // pantalla diga nada. `vue-tsc` no lo agarra porque la respuesta de axios no está tipada.
     const { data } = await api.get('/oauth/conector')
-    url.value = data.url
-    accesos.value = data.accesos
+    url.value = data.data?.url ?? ''
+    // El `?? []` no es paranoia: lo que decide si esta pantalla se ve es que nunca llegue un
+    // `undefined` a `.length`.
+    accesos.value = data.data?.accesos ?? []
   } catch {
     toast.error('No se pudo cargar el conector')
   } finally {
