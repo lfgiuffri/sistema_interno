@@ -100,6 +100,17 @@ test.describe('M30: OAuth del conector MCP', () => {
     // se corta cada 15 minutos (Anthropic lo documenta).
     expect(as.scopes_supported).toContain('offline_access');
     expect(as.grant_types_supported).toEqual(expect.arrayContaining(['authorization_code', 'refresh_token']));
+
+    // ⚠️ NO se anuncia CIMD, y esto lo cuida. Anthropic documenta que Claude PREFIERE ese
+    // camino si el servidor lo anuncia: el `client_id` pasa a ser una URL a un documento con
+    // la metadata del cliente y NO se llama a `/register`. Acá no está implementado, así que
+    // anunciarlo rompe la autorización entera — pasó en producción, con Claude Code mandando
+    // `client_id=https://claude.ai/oauth/claude-code-client-metadata` y muriendo en «el
+    // cliente no está registrado». Lo que se publica acá no es una sugerencia: es lo que el
+    // cliente va a hacer. Si algún día se implementa CIMD, este expect cambia con el código.
+    expect(as.client_id_metadata_document_supported).toBeUndefined();
+    // Y lo que SÍ se anuncia tiene que existir: sin registro dinámico no hay forma de entrar.
+    expect(as.registration_endpoint).toBeTruthy();
   });
 
   test('M30.2 - el registro dinámico emite un cliente público y rechaza redirects inseguros', async ({ unauthApi }) => {

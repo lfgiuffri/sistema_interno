@@ -1463,6 +1463,17 @@ Expone la API como herramientas de Claude. Doc completa en `docs/mcp.md`.
   frontend, y Claude recibiría HTML donde espera JSON), y el servidor tiene que ser alcanzable
   por **HTTPS en el 443** — Anthropic no se conecta a otro puerto. Ninguna de las dos falla con
   un mensaje que las nombre. Ver `docs/deploy-vps-oracle.md`.
+- 🔴 **No anunciar una capacidad que no se implementa.** La metadata del AS declaraba
+  `client_id_metadata_document_supported: true` sin que CIMD estuviera implementado, y eso
+  **rompió la primera reconexión real** (2026-12-21): Anthropic documenta que Claude PREFIERE
+  ese camino si el servidor lo anuncia, así que Claude Code mandó
+  `client_id=https://claude.ai/oauth/claude-code-client-metadata` —una URL, no un id—, **nunca
+  llamó a `/register`**, y la autorización murió en «el cliente no está registrado» sin salida.
+  Lo que se publica en esa metadata no es una sugerencia: es lo que el cliente VA A HACER. Sin
+  la clave cae en registro dinámico, que sí está implementado. Lo cuida **M30.1**, que ahora
+  afirma las dos mitades: que CIMD NO se anuncia y que lo que sí se anuncia (`registration_endpoint`)
+  existe. ⚠️ Claude Code **cachea el registro**: después de arreglar el servidor hay que sacar
+  y volver a agregar el conector, o repite la elección vieja.
 - ⚠️ **La pantalla del conector leía la respuesta un nivel de más y llegó así a producción**
   (2026-12-21): axios entrega el cuerpo en `data`, y ese cuerpo es el **envelope** del sistema,
   así que el payload está en **`data.data`**. Con `data.accesos` el arreglo quedaba en

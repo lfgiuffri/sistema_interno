@@ -102,6 +102,17 @@ export const metadataRecurso = (base) => ({
  *
  * ⚠️ `code_challenge_methods_supported` anuncia SOLO `S256`. Es lo que el cliente mira para
  * saber cómo armar el desafío, y declarar `plain` sería ofrecer el modo débil.
+ *
+ * ⚠️ **NO se anuncia `client_id_metadata_document_supported`, y es a propósito.** CIMD es un
+ * camino alternativo al registro dinámico en el que el `client_id` es una URL que apunta a un
+ * documento con la metadata del cliente, y el servidor la va a buscar en vez de registrarlo.
+ * Anthropic documenta que Claude lo PREFIERE si el servidor lo anuncia — y acá no está
+ * implementado. Anunciarlo igual fue un error que llegó a producción: Claude Code mandó
+ * `client_id=https://claude.ai/oauth/claude-code-client-metadata`, nunca llamó a `/register`,
+ * y la autorización moría con «el cliente no está registrado» sin ninguna forma de salir.
+ * La regla: **no anunciar una capacidad que no se implementa**; lo que el cliente lee acá no
+ * es una sugerencia, es lo que va a hacer. Sin esta clave cae en registro dinámico, que sí
+ * está implementado y probado (M30.2).
  * @param {string} raiz - Origen público (sin `/api`).
  * @returns {object} El documento de metadata.
  */
@@ -115,9 +126,7 @@ export const metadataServidor = (raiz) => ({
     response_types_supported: ['code'],
     grant_types_supported: ['authorization_code', 'refresh_token'],
     code_challenge_methods_supported: ['S256'],
-    token_endpoint_auth_methods_supported: ['none', 'client_secret_post'],
-    // Anthropic elige CIMD cuando esto es true y `none` está entre los métodos de auth.
-    client_id_metadata_document_supported: true
+    token_endpoint_auth_methods_supported: ['none', 'client_secret_post']
 });
 
 // ─────────────────────────── Registro dinámico (RFC 7591) ───────────────────────────
