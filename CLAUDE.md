@@ -385,7 +385,20 @@ ninguno — por eso los dos bugs llegaron a producción.
   misma del total — por eso `pendiente ≤ total` siempre (lo verifica M12.9). ⚠️ La celda
   distingue TRES casos y no dos: monto pendiente, **«cobrado»** (hay cuotas y están todas
   cobradas) y «—» (no hay cuotas). Con un guion para los dos últimos, la fila que se lee
-  justamente para saber qué falta quedaba ambigua. Dashboard extendido (bloque proyectos + facturación del mes combinada).
+  justamente para saber qué falta quedaba ambigua.
+  **Editar una cuota cambia período Y monto en el mismo modal** (2026-12-22): antes el monto
+  se editaba en una alerta de Ionic y el mes solo se podía cambiar seleccionando la fila y
+  usando «Mover de mes», que para UNA cuota es una vuelta larga. ⚠️ El modal es uno pero por
+  debajo siguen siendo **DOS endpoints**, a propósito: cada uno tiene su capability
+  (`cobranzas:update` para el monto, `cobranzas:mover` para el período) y deja su propio evento
+  en la bitácora (`monto_editado` y `movida`). Unificarlos en un endpoint nuevo era más simple
+  de escribir y habría borrado esa distinción justo en la pantalla que existe para auditar qué
+  pasó con la plata de un proyecto. Quien tenga una sola capability ve ese campo y el otro
+  deshabilitado, con el nombre de lo que le falta. ⚠️ Como son dos llamadas **no es atómico**:
+  el monto va PRIMERO (es el que puede fallar por el tope del presupuesto) y si después falla
+  el movimiento, el mensaje dice exactamente qué quedó aplicado — callarlo dejaría a la persona
+  creyendo que no se guardó nada. Lo cubre **M12.U1**, que verifica los dos cambios Y que la
+  auditoría conserve los dos eventos; verificado sacando el cambio de período a propósito. Dashboard extendido (bloque proyectos + facturación del mes combinada).
 - ✅ **Fase 4** — tareas + espacios: módulo `espacios` (ABM protegido + reactivación,
   matriz de accesos de DOBLE EJE — espacio↔usuario, cada eje reemplaza solo lo suyo, los
   admins entran por rol y nunca se tocan, el creador queda con acceso total) y módulo

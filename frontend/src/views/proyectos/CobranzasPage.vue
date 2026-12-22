@@ -51,9 +51,26 @@ const modalAgregar = ref(false)
 const modalMover = ref(false)
 const formCuota = ref({ anio: hoy.getFullYear(), mes: hoy.getMonth() + 1, montoUsd: '' })
 const formMover = ref({ anio: hoy.getFullYear(), mes: hoy.getMonth() + 1 })
+
+// Edición de UNA cuota: período y monto en el mismo lugar. Antes el monto se editaba en una
+// alerta de Ionic y el mes solo se podía cambiar seleccionando la fila y usando «Mover de
+// mes», que para una sola cuota es dar una vuelta larga.
+const modalEditar = ref(false)
+const editando = ref<Cuota | null>(null)
+const formEditar = ref({ anio: hoy.getFullYear(), mes: hoy.getMonth() + 1, montoUsd: '' })
+const guardandoEdicion = ref(false)
+
+// ⚠️ Los dos cambios tienen capabilities DISTINTAS y se respetan por separado: el monto es
+// `cobranzas:update` y el período `cobranzas:mover`. Quien tenga una sola ve ese campo y el
+// otro deshabilitado, en vez de perder la pantalla entera o —peor— poder tocar algo que el
+// servidor le va a rechazar.
+const puedeMonto = computed(() => meStore.can('cobranzas:update'))
+const puedePeriodo = computed(() => meStore.can('cobranzas:mover'))
+const puedeEditarCuota = computed(() => puedeMonto.value || puedePeriodo.value)
 const modalError = ref('')
 useEscapeToClose(modalAgregar, () => { modalAgregar.value = false })
 useEscapeToClose(modalMover, () => { modalMover.value = false })
+useEscapeToClose(modalEditar, () => { modalEditar.value = false })
 
 const EVENTO_LABEL: Record<string, string> = {
   creada: 'Creada', monto_editado: 'Monto editado', movida: 'Movida',
@@ -147,29 +164,60 @@ async function descobrar(c: Cuota): Promise<void> {
   await alert.present()
 }
 
-async function editarMonto(c: Cuota): Promise<void> {
-  const alert = await alertController.create({
-    backdropDismiss: false,
-    header: 'Editar monto',
-    message: 'Nuevo monto planificado, en dólares. Respeta el tope del presupuesto.',
-    inputs: [{ name: 'usd', type: 'number', value: String(Number(c.montoUsd)), placeholder: 'Monto en USD' }],
-    buttons: [
-      { text: 'Cancelar', role: 'cancel' },
-      {
-        text: 'Guardar',
-        handler: async (input: { usd?: string }) => {
-          const usd = Number(input.usd)
-          if (!usd || usd <= 0) { toast.error('Ingresá un monto en USD mayor a 0'); return false }
-          const r = await store.editarMonto(proyectoId.value, c.id, usd)
-          if (!r.ok) { toast.error(r.message); return false }
-          toast.success('Monto actualizado')
-          await load()
-          return true
-        },
-      },
-    ],
-  })
-  await alert.present()
+/** Abre la edición de una cuota con sus valores actuales. */
+function abrirEdicion(c: Cuota): void {
+  editando.value = c
+  formEditar.value = { anio: c.anio, mes: c.mes, montoUsd: String(Number(c.montoUsd)) }
+  modalError.value = ''
+  modalEditar.value = true
+}
+
+/**
+ * Guarda la edición: monto y/o período.
+ *
+ * ⚠️ Son DOS endpoints y no uno, a propósito. Cada operación tiene su capability y deja su
+ * propio evento en la bitácora (`monto_editado` y `movida`); unificarlos en un endpoint nuevo
+ * habría borrado esa distinción justo en la pantalla que existe para auditar qué pasó con la
+ * plata de un proyecto.
+ *
+ * ⚠️ Como son dos llamadas, NO es atómico: el monto va primero —es el que puede fallar por el
+ * tope del presupuesto— y si después falla el movimiento, el mensaje dice exactamente qué
+ * quedó aplicado. Callarlo dejaría a la persona creyendo que no se guardó nada.
+ */
+async function guardarEdicion(): Promise<void> {
+  const c = editando.value
+  if (!c || guardandoEdicion.value) return
+  modalError.value = ''
+
+  const usd = Number(formEditar.value.montoUsd)
+  const cambiaMonto = puedeMonto.value && usd !== Number(c.montoUsd)
+  const cambiaPeriodo = puedePeriodo.value
+    && (formEditar.value.anio !== c.anio || formEditar.value.mes !== c.mes)
+
+  if (!cambiaMonto && !cambiaPeriodo) { modalEditar.value = false; return }
+  if (cambiaMonto && (!usd || usd <= 0)) { modalError.value = 'Ingresá un monto en USD mayor a 0'; return }
+
+  guardandoEdicion.value = true
+  try {
+    if (cambiaMonto) {
+      const r = await store.editarMonto(proyectoId.value, c.id, usd)
+      if (!r.ok) { modalError.value = r.message; return }
+    }
+    if (cambiaPeriodo) {
+      const r = await store.moverCuotas(proyectoId.value, [c.id], formEditar.value.anio, formEditar.value.mes)
+      if (!r.ok) {
+        modalError.value = cambiaMonto
+          ? `El monto se guardó, pero no se pudo mover de período: ${r.message}`
+          : r.message
+        return
+      }
+    }
+    modalEditar.value = false
+    toast.success(cambiaMonto && cambiaPeriodo ? 'Cuota actualizada' : (cambiaMonto ? 'Monto actualizado' : 'Cuota movida'))
+    await load()
+  } finally {
+    guardandoEdicion.value = false
+  }
 }
 
 async function eliminarCuota(c: Cuota): Promise<void> {
@@ -329,7 +377,7 @@ onIonViewWillEnter(() => { if (loadedOnce) void load() })
                         <button v-if="meStore.can('cobranzas:cobrar')" class="row-action !text-ok" title="Cobrar" aria-label="Cobrar" @click="cobrar(c)">
                           <IonIcon :icon="checkmarkCircleOutline" class="text-[16px]" />
                         </button>
-                        <button v-if="meStore.can('cobranzas:update')" class="row-action" title="Editar monto" aria-label="Editar monto" @click="editarMonto(c)">
+                        <button v-if="puedeEditarCuota" class="row-action" title="Editar cuota" aria-label="Editar cuota" @click="abrirEdicion(c)">
                           <IonIcon :icon="createOutline" class="text-[15px]" />
                         </button>
                         <button v-if="meStore.can('cobranzas:delete')" class="row-action hover:!text-danger" title="Eliminar" aria-label="Eliminar" @click="eliminarCuota(c)">
@@ -413,6 +461,55 @@ onIonViewWillEnter(() => { if (loadedOnce) void load() })
               <footer class="flex justify-end gap-2 pt-1">
                 <button type="button" class="ds-btn-secondary" @click="modalAgregar = false">Cancelar</button>
                 <button type="submit" class="ds-btn-primary" :disabled="!Number(formCuota.montoUsd)">Agregar</button>
+              </footer>
+            </form>
+          </div>
+        </div>
+      </Teleport>
+
+      <!-- Modal: editar UNA cuota (período + monto) -->
+      <Teleport defer to="ion-app">
+        <div v-if="modalEditar" class="ds-modal-backdrop">
+          <div class="ds-modal max-w-sm" role="dialog" aria-modal="true" aria-label="Editar cuota">
+            <h2 class="text-base font-semibold text-ink mb-1">Editar cuota</h2>
+            <p class="text-xs text-ink-soft mb-4">
+              Solo cuotas pendientes. Cada cambio queda registrado en la auditoría.
+            </p>
+            <form class="space-y-3" @submit.prevent="guardarEdicion">
+              <div class="grid grid-cols-2 gap-3">
+                <div>
+                  <label class="ds-label" for="ed-mes">Mes</label>
+                  <select id="ed-mes" v-model.number="formEditar.mes" class="ds-input" :disabled="!puedePeriodo">
+                    <option v-for="(m, i) in MESES" :key="i" :value="i + 1">{{ m }}</option>
+                  </select>
+                </div>
+                <div>
+                  <label class="ds-label" for="ed-anio">Año</label>
+                  <input
+                    id="ed-anio" v-model.number="formEditar.anio" class="ds-input font-mono"
+                    type="number" min="2000" max="2100" :disabled="!puedePeriodo"
+                  />
+                </div>
+              </div>
+              <p v-if="!puedePeriodo" class="ds-hint">Para cambiar el período hace falta «cobranzas:mover».</p>
+
+              <div>
+                <label class="ds-label" for="ed-usd">Monto en USD</label>
+                <input
+                  id="ed-usd" v-model="formEditar.montoUsd" class="ds-input font-mono"
+                  type="number" min="0.01" step="0.01" :disabled="!puedeMonto"
+                />
+                <p class="ds-hint">
+                  {{ puedeMonto ? 'Respeta el tope del presupuesto del proyecto.' : 'Para cambiar el monto hace falta «cobranzas:update».' }}
+                </p>
+              </div>
+
+              <p v-if="modalError" class="ds-error" role="alert">{{ modalError }}</p>
+              <footer class="flex justify-end gap-2 pt-1">
+                <button type="button" class="ds-btn-secondary" @click="modalEditar = false">Cancelar</button>
+                <button type="submit" class="ds-btn-primary" :disabled="guardandoEdicion">
+                  {{ guardandoEdicion ? 'Guardando…' : 'Guardar' }}
+                </button>
               </footer>
             </form>
           </div>
