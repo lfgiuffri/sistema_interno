@@ -21,7 +21,10 @@ router.delete('/:id', requireCapability('proyectos:delete'), validateId, control
 // ── Cobranzas (scoped por proyecto en TODAS las rutas) ──
 router.get('/:id/cobranzas', requireCapability('cobranzas:read'), validateId, controller.cobranzas);
 router.post('/:id/cobranzas', requireCapability('cobranzas:create'), validateAddCobranza, controller.addCobranza);
-router.patch('/:id/cobranzas/mover', requireCapability('cobranzas:mover'), validateMover, controller.mover);
+// Mover y editar el monto son la MISMA decisión —replanificar una cuota pendiente— así que
+// comparten capability desde la migración 0028. Lo que toca plata real sigue aparte
+// (`cobranzas:cobrar` / `:descobrar`), y borrar también (`cobranzas:delete`).
+router.patch('/:id/cobranzas/mover', requireCapability('cobranzas:update'), validateMover, controller.mover);
 router.patch('/:id/cobranzas/:cobranzaId/monto', requireCapability('cobranzas:update'), validateMonto, controller.updateMonto);
 router.post('/:id/cobranzas/:cobranzaId/cobrar', requireCapability('cobranzas:cobrar'), validateCobrar, controller.cobrar);
 router.post('/:id/cobranzas/:cobranzaId/descobrar', requireCapability('cobranzas:descobrar'), validateCobranzaId, controller.descobrar);

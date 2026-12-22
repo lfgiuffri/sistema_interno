@@ -10,11 +10,11 @@ import { hardDeleteByPath } from '../../helpers/hardCleanup';
  * seleccionando la fila y usando «Mover de mes», que para una sola cuota es una vuelta larga.
  *
  * ⚠️ Lo que este test cuida no es solo que los dos campos funcionen, sino que **la auditoría
- * siga distinguiendo las dos cosas**. El modal es uno pero por debajo son DOS endpoints con
- * capabilities distintas (`cobranzas:update` y `cobranzas:mover`) y dos eventos
- * (`monto_editado` y `movida`). Unificarlos en un endpoint nuevo habría sido más simple de
- * escribir y habría borrado esa distinción justo en la pantalla que existe para auditar qué
- * pasó con la plata de un proyecto. Si alguien lo "simplifica" así, este test lo frena.
+ * siga distinguiendo las dos cosas**. El modal es uno y el permiso también —`cobranzas:update`
+ * habilita las dos desde la migración 0028— pero por debajo siguen siendo DOS endpoints, cada
+ * uno con su evento (`monto_editado` y `movida`). Unificar el PERMISO no es lo mismo que
+ * unificar el REGISTRO: quién puede hacerlo y qué se hizo son preguntas distintas, y la
+ * segunda se responde en esta misma pantalla. Si alguien funde los endpoints, esto lo frena.
  */
 test.describe('M12.U: Editar cuota de cobranza (UI)', () => {
   let clienteId = 0;

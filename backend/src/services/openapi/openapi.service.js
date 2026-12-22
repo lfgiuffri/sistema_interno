@@ -155,7 +155,7 @@ export const buildOpenApiSpec = () => ({
             get: op('Cuotas + KPIs (presupuesto/planificado/cobrado/faltantes) + auditoría', 'Proyectos', auth),
             post: op('Agregar cuota en USD (respeta el tope del presupuesto)', 'Proyectos', auth)
         },
-        '/proyectos/{id}/cobranzas/mover': { patch: op('Mover cuotas PENDIENTES a otro período (batch, scoped)', 'Proyectos', auth) },
+        '/proyectos/{id}/cobranzas/mover': { patch: op('Mover cuotas PENDIENTES a otro período (batch, scoped). Pide `cobranzas:update`, la misma que editar el monto: las dos son replanificar una cuota que todavía no se cobró. Deja el evento `movida` en la bitácora, distinto del `monto_editado`', 'Proyectos', auth) },
         '/proyectos/{id}/cobranzas/{cobranzaId}': { delete: op('Eliminar cuota pendiente (auditado)', 'Proyectos', auth) },
         '/proyectos/{id}/cobranzas/{cobranzaId}/monto': { patch: op('Editar monto USD de una cuota pendiente', 'Proyectos', auth) },
         '/proyectos/{id}/cobranzas/{cobranzaId}/cobrar': { post: op('Cobrar con el peso REAL: cotización derivada y montos congelados', 'Proyectos', auth) },

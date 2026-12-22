@@ -60,7 +60,9 @@ const filas = computed(() => (grilla.value?.filas ?? []).filter(f => f.totalPeso
 const drag = ref<{ proyectoId: number; ids: number[]; mes: number } | null>(null)
 const dragOver = ref<{ proyectoId: number; mes: number } | null>(null)
 
-const puedeMover = computed(() => meStore.can('cobranzas:mover'))
+// Mover una celda es replanificar una cuota pendiente: la misma capability que editarle el
+// monto desde la ficha (migración 0028).
+const puedeMover = computed(() => meStore.can('cobranzas:update'))
 
 async function load(): Promise<void> {
   loading.value = true

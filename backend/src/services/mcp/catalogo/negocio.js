@@ -314,7 +314,7 @@ export default [
     },
     {
         nombre: 'cobranzas_mover',
-        capability: 'cobranzas:mover',
+        capability: 'cobranzas:update',
         escribe: true,
         descripcion: 'Mueve cuotas PENDIENTES a otro mes/año. Las ya cobradas no se mueven: primero hay que descobrarlas desde la pantalla. Queda auditado.',
         metodo: 'PATCH',

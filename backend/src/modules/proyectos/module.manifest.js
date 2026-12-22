@@ -15,7 +15,7 @@ export default {
     models: ['Proyecto', 'Cobranza', 'CobranzaEvento'],
     capabilities: [
         'proyectos:read', 'proyectos:create', 'proyectos:update', 'proyectos:delete',
-        'cobranzas:read', 'cobranzas:create', 'cobranzas:update', 'cobranzas:mover',
+        'cobranzas:read', 'cobranzas:create', 'cobranzas:update',
         'cobranzas:cobrar', 'cobranzas:descobrar', 'cobranzas:delete',
     ],
     dependsOn: ['clientes', 'servicios'],

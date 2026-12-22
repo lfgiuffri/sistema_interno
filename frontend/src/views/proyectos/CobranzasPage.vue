@@ -60,13 +60,10 @@ const editando = ref<Cuota | null>(null)
 const formEditar = ref({ anio: hoy.getFullYear(), mes: hoy.getMonth() + 1, montoUsd: '' })
 const guardandoEdicion = ref(false)
 
-// ⚠️ Los dos cambios tienen capabilities DISTINTAS y se respetan por separado: el monto es
-// `cobranzas:update` y el período `cobranzas:mover`. Quien tenga una sola ve ese campo y el
-// otro deshabilitado, en vez de perder la pantalla entera o —peor— poder tocar algo que el
-// servidor le va a rechazar.
-const puedeMonto = computed(() => meStore.can('cobranzas:update'))
-const puedePeriodo = computed(() => meStore.can('cobranzas:mover'))
-const puedeEditarCuota = computed(() => puedeMonto.value || puedePeriodo.value)
+// Monto y período son la MISMA decisión —replanificar una cuota pendiente— y por eso
+// comparten capability desde la migración 0028. Lo que toca plata real tiene la suya
+// (`cobranzas:cobrar` / `:descobrar`) y borrar también (`cobranzas:delete`).
+const puedeEditarCuota = computed(() => meStore.can('cobranzas:update'))
 const modalError = ref('')
 useEscapeToClose(modalAgregar, () => { modalAgregar.value = false })
 useEscapeToClose(modalMover, () => { modalMover.value = false })
@@ -175,10 +172,12 @@ function abrirEdicion(c: Cuota): void {
 /**
  * Guarda la edición: monto y/o período.
  *
- * ⚠️ Son DOS endpoints y no uno, a propósito. Cada operación tiene su capability y deja su
- * propio evento en la bitácora (`monto_editado` y `movida`); unificarlos en un endpoint nuevo
- * habría borrado esa distinción justo en la pantalla que existe para auditar qué pasó con la
- * plata de un proyecto.
+ * ⚠️ Son DOS endpoints y no uno, a propósito, aunque desde la migración 0028 compartan
+ * capability: cada uno deja su propio evento en la bitácora (`monto_editado` y `movida`).
+ * Unificarlos en un endpoint nuevo habría borrado esa distinción justo en la pantalla que
+ * existe para auditar qué pasó con la plata de un proyecto. **Unificar el permiso no es lo
+ * mismo que unificar el registro**: quién puede hacerlo y qué se hizo son preguntas
+ * distintas.
  *
  * ⚠️ Como son dos llamadas, NO es atómico: el monto va primero —es el que puede fallar por el
  * tope del presupuesto— y si después falla el movimiento, el mensaje dice exactamente qué
@@ -190,9 +189,8 @@ async function guardarEdicion(): Promise<void> {
   modalError.value = ''
 
   const usd = Number(formEditar.value.montoUsd)
-  const cambiaMonto = puedeMonto.value && usd !== Number(c.montoUsd)
-  const cambiaPeriodo = puedePeriodo.value
-    && (formEditar.value.anio !== c.anio || formEditar.value.mes !== c.mes)
+  const cambiaMonto = usd !== Number(c.montoUsd)
+  const cambiaPeriodo = formEditar.value.anio !== c.anio || formEditar.value.mes !== c.mes
 
   if (!cambiaMonto && !cambiaPeriodo) { modalEditar.value = false; return }
   if (cambiaMonto && (!usd || usd <= 0)) { modalError.value = 'Ingresá un monto en USD mayor a 0'; return }
@@ -323,7 +321,7 @@ onIonViewWillEnter(() => { if (loadedOnce) void load() })
           <div v-if="seleccion.size > 0" class="flex items-center gap-3 mb-3 px-4 h-11 rounded-lg bg-accent-soft border border-accent/20 ds-enter">
             <span class="text-sm font-medium text-accent-ink tnum">{{ seleccion.size }} cuota(s) pendiente(s)</span>
             <div class="flex-1"></div>
-            <button v-if="meStore.can('cobranzas:mover')" class="ds-btn-secondary h-8" @click="modalError = ''; modalMover = true">
+            <button v-if="puedeEditarCuota" class="ds-btn-secondary h-8" @click="modalError = ''; modalMover = true">
               <IonIcon :icon="swapHorizontalOutline" class="text-[15px]" />
               Mover de mes
             </button>
@@ -479,7 +477,7 @@ onIonViewWillEnter(() => { if (loadedOnce) void load() })
               <div class="grid grid-cols-2 gap-3">
                 <div>
                   <label class="ds-label" for="ed-mes">Mes</label>
-                  <select id="ed-mes" v-model.number="formEditar.mes" class="ds-input" :disabled="!puedePeriodo">
+                  <select id="ed-mes" v-model.number="formEditar.mes" class="ds-input">
                     <option v-for="(m, i) in MESES" :key="i" :value="i + 1">{{ m }}</option>
                   </select>
                 </div>
@@ -487,21 +485,18 @@ onIonViewWillEnter(() => { if (loadedOnce) void load() })
                   <label class="ds-label" for="ed-anio">Año</label>
                   <input
                     id="ed-anio" v-model.number="formEditar.anio" class="ds-input font-mono"
-                    type="number" min="2000" max="2100" :disabled="!puedePeriodo"
+                    type="number" min="2000" max="2100"
                   />
                 </div>
               </div>
-              <p v-if="!puedePeriodo" class="ds-hint">Para cambiar el período hace falta «cobranzas:mover».</p>
 
               <div>
                 <label class="ds-label" for="ed-usd">Monto en USD</label>
                 <input
                   id="ed-usd" v-model="formEditar.montoUsd" class="ds-input font-mono"
-                  type="number" min="0.01" step="0.01" :disabled="!puedeMonto"
+                  type="number" min="0.01" step="0.01"
                 />
-                <p class="ds-hint">
-                  {{ puedeMonto ? 'Respeta el tope del presupuesto del proyecto.' : 'Para cambiar el monto hace falta «cobranzas:update».' }}
-                </p>
+                <p class="ds-hint">Respeta el tope del presupuesto del proyecto.</p>
               </div>
 
               <p v-if="modalError" class="ds-error" role="alert">{{ modalError }}</p>

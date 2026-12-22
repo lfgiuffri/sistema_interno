@@ -388,13 +388,19 @@ ninguno — por eso los dos bugs llegaron a producción.
   justamente para saber qué falta quedaba ambigua.
   **Editar una cuota cambia período Y monto en el mismo modal** (2026-12-22): antes el monto
   se editaba en una alerta de Ionic y el mes solo se podía cambiar seleccionando la fila y
-  usando «Mover de mes», que para UNA cuota es una vuelta larga. ⚠️ El modal es uno pero por
-  debajo siguen siendo **DOS endpoints**, a propósito: cada uno tiene su capability
-  (`cobranzas:update` para el monto, `cobranzas:mover` para el período) y deja su propio evento
-  en la bitácora (`monto_editado` y `movida`). Unificarlos en un endpoint nuevo era más simple
-  de escribir y habría borrado esa distinción justo en la pantalla que existe para auditar qué
-  pasó con la plata de un proyecto. Quien tenga una sola capability ve ese campo y el otro
-  deshabilitado, con el nombre de lo que le falta. ⚠️ Como son dos llamadas **no es atómico**:
+  usando «Mover de mes», que para UNA cuota es una vuelta larga.
+  **`cobranzas:mover` se absorbió en `cobranzas:update`** (migración `0028`): eran dos permisos
+  para la misma decisión —replanificar una cuota que todavía no se cobró— y separarlos obligaba
+  a repartir dos cosas para que alguien pudiera hacer su trabajo. Lo que de verdad hay que
+  proteger ya está aparte: `cobranzas:cobrar`/`:descobrar` tocan plata real y
+  `cobranzas:delete` borra. ⚠️ La migración **concede `update` ANTES de borrar `mover`**, en
+  ese orden: al revés, quien tenía `mover` y no `update` se quedaba sin poder mover y se nota
+  recién el día que alguien va a replanificar.
+  ⚠️ El modal es uno y el permiso también, pero por debajo siguen siendo **DOS endpoints**, a
+  propósito: cada uno deja su propio evento en la bitácora (`monto_editado` y `movida`).
+  **Unificar el permiso no es lo mismo que unificar el registro** — quién puede hacerlo y qué
+  se hizo son preguntas distintas, y la segunda se responde en esta misma pantalla.
+  ⚠️ Como son dos llamadas **no es atómico**:
   el monto va PRIMERO (es el que puede fallar por el tope del presupuesto) y si después falla
   el movimiento, el mensaje dice exactamente qué quedó aplicado — callarlo dejaría a la persona
   creyendo que no se guardó nada. Lo cubre **M12.U1**, que verifica los dos cambios Y que la
