@@ -10,9 +10,9 @@ export default {
     key: 'abonos',
     name: 'Abonos',
     version: '1.0.0',
-    description: 'Abonos de clientes: precios ARS/USD, actualizaciones con historial y facturación mensual.',
+    description: 'Abonos de clientes: precio fijo, por usuario o por plan (ARS/USD), actualizaciones con historial y facturación mensual.',
     basePath: '/abonos',
-    models: ['Abono', 'AbonoActualizacion', 'Facturacion'],
+    models: ['Abono', 'AbonoTramo', 'AbonoActualizacion', 'Facturacion'],
     capabilities: [
         'abonos:read', 'abonos:create', 'abonos:update', 'abonos:toggle', 'abonos:delete',
         'abonos:actualizar-precio', 'abonos:facturar',

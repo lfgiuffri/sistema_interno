@@ -179,3 +179,19 @@ Dos cosas tienen que estar bien o Claude no se conecta, y el síntoma no nombra 
 - **HTTPS en el 443**, sin excepción: Anthropic no se conecta a otro puerto.
 
 Detalle y comprobaciones en `deploy-vps-oracle.md` § Conector MCP con OAuth.
+
+---
+
+## ⚠️ `redirectUris` es una columna JSON
+
+`oauth_clients.redirectUris` es la **lista blanca** del flujo de autorización, y se lee con
+`jsonColumnaArray` y no con `Array.isArray(...)`. En MariaDB `JSON` es un alias de LONGTEXT, así
+que con el conector `mysql` llega como TEXTO: un `Array.isArray` la descarta entera, la lista
+queda vacía y **ninguna autorización se puede completar**, con un mensaje que culpa al cliente
+(«el redirect_uri no coincide con el que registró el cliente»).
+
+No se nota en producción (MySQL 8 tiene JSON nativo y `mysql2` lo parsea) ni en desarrollo
+(`mariadb` también lo parsea): aparece solo levantando el backend local con `DBDRIVER=mysql`,
+que es el chequeo que pide `CLAUDE.md` § El CONECTOR cambia los tipos que se leen. Con eso roto,
+M30 y M31 fallaban enteros (12 tests). Encontrado y corregido el 2026-12-28.
+

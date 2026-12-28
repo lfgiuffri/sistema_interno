@@ -38,6 +38,7 @@
 import crypto from 'crypto';
 import jwt from 'jsonwebtoken';
 import { Op } from 'sequelize';
+import { jsonColumnaArray } from '../../kernel/index.js';
 
 /** Vida del código de autorización. Corto a propósito: viaja por la barra del navegador. */
 const CODIGO_SEGUNDOS = 60;
@@ -219,7 +220,14 @@ export const buscarCliente = async (models, clientId) => {
  * @returns {boolean} true si se acepta.
  */
 export const redirectPermitido = (cliente, redirectUri) => {
-    const declarados = Array.isArray(cliente.redirectUris) ? cliente.redirectUris : [];
+    // ⚠️ `redirectUris` es una columna JSON y va SIEMPRE por `jsonColumnaArray`: en MariaDB
+    // JSON es un alias de LONGTEXT, así que con el conector `mysql` (el de producción) llega
+    // como TEXTO y un `Array.isArray(...)` la descarta entera. El efecto no es un error: la
+    // lista blanca queda vacía y **no se puede autorizar ningún conector**, con un mensaje que
+    // culpa al cliente («el redirect_uri no coincide»). Es el mismo bug mudo que ya mordió en
+    // los webhooks y en los backup codes de MFA. El helper es idempotente: sirve igual con los
+    // dos conectores.
+    const declarados = jsonColumnaArray(cliente.redirectUris);
     if (declarados.includes(redirectUri)) return true;
     let pedido;
     try { pedido = new URL(redirectUri); } catch { return false; }

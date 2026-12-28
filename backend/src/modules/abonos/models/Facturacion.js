@@ -27,6 +27,13 @@ export const defineFacturacionModel = (db) => {
         cotizacion: { type: DataTypes.DECIMAL(14, 2), allowNull: true },
         // Total facturado en pesos — CONGELADO.
         montoPesos: { type: DataTypes.DECIMAL(14, 2), allowNull: false },
+        // ── Cómo se llegó a ese precio (snapshot de los abonos con tipo ≠ `fijo`) ──
+        // Sin esto, `precio` solo dice CUÁNTO salió y no POR QUÉ: dentro de seis meses no hay
+        // forma de explicar que ese mes fueron 96 y el anterior 80, porque la cantidad de
+        // usuarios y la tabla de precios del abono ya se movieron. `detalle` es además el
+        // texto que va en la descripción de la línea del comprobante de Xubio.
+        cantidad: { type: DataTypes.INTEGER, allowNull: true },
+        detalle: { type: DataTypes.STRING(255), allowNull: true },
         // Fecha real de la operación (distinta del período anio/mes).
         fecha: { type: DataTypes.DATEONLY, allowNull: false },
         userId: { type: DataTypes.INTEGER, allowNull: true },

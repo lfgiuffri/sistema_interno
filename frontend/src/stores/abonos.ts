@@ -7,6 +7,57 @@ import { ref } from 'vue'
 import api, { apiErrorMessage } from '@/services/api'
 import type { PaginationMeta } from '@/types'
 
+/** Cómo se llega al precio de un abono. `fijo` es lo que hubo siempre. */
+export type TipoAbono = 'fijo' | 'por_usuario' | 'plan'
+
+export const ETIQUETA_TIPO: Record<TipoAbono, string> = {
+  fijo: 'Precio fijo',
+  por_usuario: 'Por usuario',
+  plan: 'Plan',
+}
+
+/**
+ * Una fila de la tabla de precios de un abono.
+ *
+ * `hastaCantidad` / `hastaImporte` en null significan SIN TOPE (la fila «más de X»), no cero.
+ * En «por usuario» el `precio` es UNITARIO y se multiplica por la cantidad; en «plan» es el
+ * total del abono.
+ */
+export interface AbonoTramo {
+  id?: number
+  orden?: number
+  nombre?: string | null
+  hastaCantidad?: number | null
+  hastaImporte?: number | string | null
+  precio: number | string
+  contratado?: boolean
+}
+
+/** Lo que define la tarifa de un abono: el tipo de precio y su tabla. */
+export interface Tarifa {
+  tipo: TipoAbono
+  precio?: number | string
+  cantidad?: number | null
+  cantidadMinima?: number | null
+  etiquetaCantidad?: string | null
+  etiquetaImporte?: string | null
+  tramos: AbonoTramo[]
+}
+
+/** Resultado de calcular una tarifa (el servidor es la única fuente de la regla). */
+export interface TarifaCalculada {
+  tipo: TipoAbono
+  moneda: 'ARS' | 'USD'
+  precio: number
+  precioPesos: number
+  detalle: string | null
+  cotizacion: number
+  /** Solo en la previsualización contra un abono existente. */
+  precioAnterior?: number
+  cantidadAnterior?: number | null
+  cantidadNueva?: number | null
+}
+
 export interface Abono {
   id: number
   clienteId: number
@@ -14,6 +65,12 @@ export interface Abono {
   descripcion?: string | null
   moneda: 'ARS' | 'USD'
   precio: number | string
+  tipo: TipoAbono
+  cantidad?: number | null
+  cantidadMinima?: number | null
+  etiquetaCantidad?: string | null
+  etiquetaImporte?: string | null
+  tramos?: AbonoTramo[]
   fechaInicio: string
   periodoMeses: number
   fechaUltimaActualizacion?: string | null
@@ -39,6 +96,7 @@ export interface AbonoFiltros {
   clienteId?: number
   formaFacturacionId?: number | string
   moneda?: string
+  tipo?: string
   estado?: string
   activo?: string
   search?: string
@@ -109,6 +167,7 @@ export const useAbonosStore = defineStore('abonos', () => {
     // parece ignorarlo (pasó al sumar el de forma de facturación).
     formaFacturacionId: filtros.formaFacturacionId || undefined,
     moneda: filtros.moneda || undefined,
+    tipo: filtros.tipo || undefined,
     estado: filtros.estado || undefined,
     activo: filtros.activo || undefined,
     search: filtros.search || undefined,
@@ -156,6 +215,44 @@ export const useAbonosStore = defineStore('abonos', () => {
     saving.value = true
     try {
       const { data } = id ? await api.put(`/abonos/${id}`, input) : await api.post('/abonos', input)
+      return { ok: !!data.success, message: data.message }
+    } catch (e) {
+      return { ok: false, message: apiErrorMessage(e) }
+    } finally {
+      saving.value = false
+    }
+  }
+
+  /**
+   * Qué precio da una tarifa. Lo calcula el SERVIDOR aunque el abono todavía no exista: la
+   * regla (escalonado plano, piso del mínimo, redondeo según la moneda) vive en un solo lugar
+   * y una copia en TypeScript terminaría prometiendo en pantalla un número distinto al que se
+   * guarda.
+   */
+  async function calcularTarifa(tarifa: Tarifa, moneda: 'ARS' | 'USD'): Promise<{ ok: boolean; data?: TarifaCalculada; message: string }> {
+    try {
+      const { data } = await api.post('/abonos/tarifa/calcular', { ...tarifa, moneda })
+      return { ok: !!data.success, data: data.data, message: data.message }
+    } catch (e) {
+      return { ok: false, message: apiErrorMessage(e) }
+    }
+  }
+
+  /** Previsualiza el cambio de tarifa de un abono existente (precio anterior → nuevo). */
+  async function previewTarifa(id: number, tarifa: Tarifa): Promise<{ ok: boolean; data?: TarifaCalculada; message: string }> {
+    try {
+      const { data } = await api.post(`/abonos/${id}/tarifa/preview`, tarifa)
+      return { ok: !!data.success, data: data.data, message: data.message }
+    } catch (e) {
+      return { ok: false, message: apiErrorMessage(e) }
+    }
+  }
+
+  /** Aplica la tarifa: reemplaza la tabla, recalcula el precio y deja fila en el historial. */
+  async function saveTarifa(id: number, tarifa: Tarifa): Promise<{ ok: boolean; message: string }> {
+    saving.value = true
+    try {
+      const { data } = await api.put(`/abonos/${id}/tarifa`, tarifa)
       return { ok: !!data.success, message: data.message }
     } catch (e) {
       return { ok: false, message: apiErrorMessage(e) }
@@ -229,7 +326,7 @@ export const useAbonosStore = defineStore('abonos', () => {
 
   return {
     rows, meta, resumen, loading, saving, error,
-    fetchAll, fetchOne, save, toggleActive, remove,
+    fetchAll, fetchOne, save, calcularTarifa, previewTarifa, saveTarifa, toggleActive, remove,
     actualizarPreview, actualizarAplicar, facturarPreview, facturarAplicar,
     fetchFacturaciones, anularFacturacion, reset,
   }

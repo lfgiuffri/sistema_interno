@@ -22,7 +22,7 @@
  * también `fullglass_canario_aprobar`.
  */
 
-import { bool, id, ids, opcion, texto } from './_tipos.js';
+import { bool, id, ids, numero, opcion, texto } from './_tipos.js';
 
 /** Capabilities de FullGlass: ver el historial alcanza con cualquiera de las dos (espeja `puedeAlguna`). */
 const CAPS_FULLGLASS = ['servidores:bd-ejecutar', 'servidores:deploy-ejecutar'];
@@ -94,6 +94,46 @@ export default [
             operationId: texto('El operationId que devolvió abonos_facturar_preview. Es lo que hace idempotente la aplicación: repetirlo NO factura dos veces.')
         },
         requeridos: ['ids', 'anio', 'mes', 'operationId']
+    },
+
+    // ══ Tarifa de UN abono (tipo de precio + tabla) ════════════════════════════
+    {
+        nombre: 'abonos_tarifa_aplicar',
+        capability: 'abonos:actualizar-precio',
+        escribe: true,
+        peligrosa: true,
+        advertencia: 'Cambia lo que se le cobra a ESTE cliente todos los meses. Reemplaza la tabla de '
+            + 'precios ENTERA (lo que no venga en `tramos` se borra), recalcula el precio y reinicia el '
+            + 'período de actualización. Leé el precio nuevo que sigue antes de confirmar.',
+        descripcion: 'Redefine la tarifa de un abono: su tipo de precio (fijo / por usuario / plan) y su tabla. Es el único camino para cambiar la tabla de precios: abonos_editar la descarta. Deja fila en el historial de precios con el monto anterior y el nuevo. ⚠️ Es un REEMPLAZO: mandá la tabla completa, no solo la fila que cambia. Para cambiar nada más la cantidad contratada de un abono por usuario, alcanza con abonos_editar.',
+        metodo: 'PUT',
+        path: '/abonos/{id}/tarifa',
+        entrada: {
+            id: id('Id del abono.'),
+            tipo: opcion(['fijo', 'por_usuario', 'plan'], 'Cómo se calcula el precio. Obligatorio: si no viaja, el abono pasaría a precio fijo y perdería su tabla.'),
+            moneda: opcion(['ARS', 'USD'], 'Moneda nueva, si cambia. Si no viaja, se queda con la suya.'),
+            precio: numero('Precio, solo si tipo=fijo.'),
+            cantidad: { type: ['integer', 'null'], description: 'Unidades contratadas (solo por_usuario).' },
+            cantidadMinima: { type: ['integer', 'null'], description: 'Piso de facturación: con mínimo 5 y 3 usuarios reales se cobran 5.' },
+            etiquetaCantidad: texto('Qué se cuenta en este abono.'),
+            etiquetaImporte: texto('Qué mide la columna de importe del plan.'),
+            tramos: {
+                type: 'array',
+                description: 'La tabla de precios COMPLETA. En por_usuario el precio de cada fila es unitario y se multiplica por la cantidad (escalonado PLANO); en plan es el total del abono. Un tope en null = sin tope, y puede haber una sola fila así. En plan cada fila necesita nombre y exactamente UNA lleva contratado=true.',
+                items: {
+                    type: 'object',
+                    properties: {
+                        nombre: texto('Nombre de la variante (solo plan).'),
+                        hastaCantidad: { type: ['integer', 'null'], description: 'Tope de cantidad, inclusive. null = sin tope.' },
+                        hastaImporte: { type: ['number', 'null'], description: 'Tope de importe (solo plan). null = sin tope.' },
+                        precio: numero('Precio de la fila.'),
+                        contratado: bool('Si es la variante contratada (solo plan).')
+                    },
+                    required: ['precio']
+                }
+            }
+        },
+        requeridos: ['id', 'tipo']
     },
 
     // ══ Actualización masiva de precios de abonos ══════════════════════════════

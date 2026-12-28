@@ -16,12 +16,24 @@ export const defineAbonoActualizacionModel = (db) => {
         moneda: { type: DataTypes.ENUM('ARS', 'USD'), allowNull: false },
         precioAnterior: { type: DataTypes.DECIMAL(14, 2), allowNull: false },
         precioNuevo: { type: DataTypes.DECIMAL(14, 2), allowNull: false },
-        // 'porcentaje' (ARS) o 'cotizacion' (USD: se revisa el precio y se reinicia el reloj).
-        tipo: { type: DataTypes.ENUM('porcentaje', 'cotizacion'), allowNull: false },
+        // Cómo se llegó al precio nuevo:
+        //  - 'porcentaje'  (ARS) y 'cotizacion' (USD): los dos flujos de siempre.
+        //  - 'cantidad': cambió la cantidad contratada de un abono por usuario. Es un cambio
+        //    de precio como cualquier otro —se le factura otra cosa al cliente— y por eso
+        //    deja fila acá, aunque se haga desde el formulario y no desde «Actualizar precio».
+        //  - 'tarifa': se redefinió la tabla de precios del abono (tramos, mínimo o el tipo).
+        tipo: { type: DataTypes.ENUM('porcentaje', 'cotizacion', 'cantidad', 'tarifa'), allowNull: false },
         porcentaje: { type: DataTypes.DECIMAL(7, 2), allowNull: true },
         cotizacion: { type: DataTypes.DECIMAL(14, 2), allowNull: true },
         // Equivalente en pesos del precio nuevo (solo abonos USD; informativo/histórico).
         precioPesos: { type: DataTypes.DECIMAL(14, 2), allowNull: true },
+        // Cantidad contratada antes y después (solo abonos por usuario). Sin estos dos, una
+        // fila que dice «de USD 80 a USD 96» no distingue un aumento de precio de dos
+        // usuarios nuevos, que son cosas distintas al revisar qué se le cobró a un cliente.
+        cantidadAnterior: { type: DataTypes.INTEGER, allowNull: true },
+        cantidadNueva: { type: DataTypes.INTEGER, allowNull: true },
+        // Texto legible de la tarifa aplicada («15 usuarios × USD 8», «Plan Pro»).
+        detalle: { type: DataTypes.STRING(255), allowNull: true },
         userId: { type: DataTypes.INTEGER, allowNull: true },
         // Idempotencia del flujo aplicar: mismo operationId → no se re-aplica.
         operationId: { type: DataTypes.STRING(64), allowNull: true }

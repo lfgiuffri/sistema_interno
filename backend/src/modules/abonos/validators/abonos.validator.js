@@ -9,6 +9,7 @@ export const validateList = [
     query('servicioId').optional().isString(),
     query('formaFacturacionId').optional().isInt({ min: 1 }),
     query('moneda').optional().isIn(['ARS', 'USD', '']),
+    query('tipo').optional().isIn(['fijo', 'por_usuario', 'plan', '']),
     query('periodoMeses').optional().isInt({ min: 1 }),
     query('activo').optional().isIn(['true', 'false', '']),
     query('estado').optional().isIn(['vencido', 'proximo', 'aldia', '']),
@@ -20,12 +21,68 @@ export const validateId = [
     validator
 ];
 
+/**
+ * Entero opcional que ADMITE null, porque null tiene significado propio: «sin cantidad
+ * cargada», «sin tope».
+ *
+ * ⚠️ No sirve `optional({ nullable: true })`: saltea la validación, el campo no entra en
+ * `matchedData` y el null se pierde en el camino, así que el endpoint contesta 200 sin haber
+ * borrado nada. Es la misma trampa que ya mordió en el mapeo de Xubio y en el precio del abono.
+ * @param {string} campo - Nombre del campo del body.
+ * @param {string} mensaje - Mensaje de error.
+ * @returns {object} Regla de express-validator.
+ */
+const enteroOpcional = (campo, mensaje) => body(campo)
+    .optional({ values: 'undefined' })
+    .custom(v => v === null || v === '' || (Number.isInteger(Number(v)) && Number(v) >= 0))
+    .withMessage(mensaje)
+    .customSanitizer(v => (v === null || v === '' ? null : Number(v)));
+
+/** Etiqueta libre de lo que mide este abono («Usuarios», «Sitios», «Pedidos por mes»). */
+const etiquetaOpcional = (campo) => body(campo)
+    .optional({ values: 'undefined' })
+    .custom(v => v === null || (typeof v === 'string' && v.trim().length <= 40))
+    .withMessage('La etiqueta no puede superar los 40 caracteres')
+    .customSanitizer(v => (v === null || v === '' ? null : String(v).trim()));
+
+/**
+ * La tabla de precios viaja ENTERA, como un solo campo.
+ *
+ * No se declara fila por fila con comodines (`tramos.*.precio`) a propósito: ahí cada campo
+ * entra por separado en `matchedData` y un null —que acá significa «sin tope»— se cae en el
+ * camino dejando la fila incompleta, sin error. Como un arreglo, llega tal cual lo mandaron.
+ * Las reglas de negocio (una sola fila sin tope, topes sin repetir, una única variante
+ * contratada) viven en `validarTarifa`, que arma cada fila de cero con las claves conocidas:
+ * eso es lo que hace de lista blanca, no esta regla.
+ */
+const tramosRule = body('tramos')
+    .optional({ values: 'undefined' })
+    .custom(v => v === null || Array.isArray(v))
+    .withMessage('La tabla de precios tiene que ser una lista de filas')
+    .customSanitizer(v => (Array.isArray(v) ? v.slice(0, 50) : []));
+
+/** Campos de la tarifa (el tipo de precio y lo que necesita cada tipo). */
+const tarifaRules = [
+    body('tipo').optional().isIn(['fijo', 'por_usuario', 'plan']).withMessage('Tipo de abono inválido'),
+    enteroOpcional('cantidad', 'La cantidad tiene que ser un número entero'),
+    enteroOpcional('cantidadMinima', 'La cantidad mínima tiene que ser un número entero'),
+    etiquetaOpcional('etiquetaCantidad'),
+    etiquetaOpcional('etiquetaImporte'),
+    tramosRule,
+];
+
 export const validateCreate = [
     body('clienteId').isInt({ min: 1 }).withMessage('Seleccioná un cliente'),
     body('servicioId').isInt({ min: 1 }).withMessage('Seleccioná un servicio'),
     body('descripcion').optional({ nullable: true, checkFalsy: true }).isString().trim().isLength({ max: 255 }),
     body('moneda').isIn(['ARS', 'USD']).withMessage('Moneda inválida'),
-    body('precio').isFloat({ min: 0 }).withMessage('El precio debe ser un número válido'),
+    // El precio se escribe a mano SOLO en los abonos de precio fijo. En los otros dos tipos
+    // lo calcula la tabla de precios (`calcularPrecio`), así que exigirlo pediría un dato que
+    // el servidor va a ignorar.
+    body('precio')
+        .if((_v, { req }) => !['por_usuario', 'plan'].includes(req.body?.tipo))
+        .isFloat({ min: 0 }).withMessage('El precio debe ser un número válido'),
+    ...tarifaRules,
     body('fechaInicio').isDate().withMessage('La fecha de inicio es obligatoria'),
     body('periodoMeses').isInt({ min: 1 }).withMessage('El período de actualización debe ser mayor a 0 meses'),
     body('fechaUltimaActualizacion').optional({ nullable: true, checkFalsy: true }).isDate(),
@@ -56,6 +113,9 @@ export const validateCreate = [
 const esReglaDe = (regla, campo) => regla?.builder?.fields?.includes(campo)
     || regla?.fields?.includes(campo);
 
+/** Campos que definen la TARIFA y por lo tanto no se editan con el PUT común. */
+const CAMPOS_DE_TARIFA = ['precio', 'tipo', 'cantidadMinima', 'tramos'];
+
 /**
  * Edición de un abono: los MISMOS campos que el alta MENOS el precio.
  *
@@ -71,7 +131,44 @@ const esReglaDe = (regla, campo) => regla?.builder?.fields?.includes(campo)
  */
 export const validateUpdate = [
     param('id').isInt({ min: 1 }),
-    ...validateCreate.filter(regla => regla !== validator && !esReglaDe(regla, 'precio')),
+    ...validateCreate.filter(regla => regla !== validator
+        && !CAMPOS_DE_TARIFA.some(campo => esReglaDe(regla, campo))),
+    validator
+];
+
+/**
+ * Calcular el precio de una tarifa sin guardarla. Es aritmética sobre datos que manda el que
+ * llama —no lee ningún abono—, así que alcanza con `abonos:read`: pedir aquí
+ * `abonos:actualizar-precio` dejaría al formulario de alta sin poder mostrar el precio.
+ */
+export const validateTarifaCalculo = [
+    body('tipo').isIn(['fijo', 'por_usuario', 'plan']).withMessage('Tipo de abono inválido'),
+    body('moneda').isIn(['ARS', 'USD']).withMessage('Moneda inválida'),
+    body('precio')
+        .if((_v, { req }) => req.body?.tipo === 'fijo')
+        .isFloat({ min: 0 }).withMessage('El precio debe ser un número válido'),
+    ...tarifaRules.filter(regla => !esReglaDe(regla, 'tipo')),
+    validator
+];
+
+/**
+ * Redefinir la tarifa de un abono: el tipo de precio y su tabla.
+ *
+ * Es el camino que SÍ puede mover el monto, y por eso va por su endpoint con la capability
+ * `abonos:actualizar-precio` y deja fila en `abono_actualizaciones`, igual que la
+ * actualización masiva. `tipo` es obligatorio acá —a diferencia del alta, donde su default
+ * es `fijo`— porque esto reemplaza la tarifa entera: omitirlo la convertiría en fija y
+ * borraría la tabla en silencio.
+ */
+export const validateTarifa = [
+    param('id').isInt({ min: 1 }),
+    body('tipo').isIn(['fijo', 'por_usuario', 'plan']).withMessage('Tipo de abono inválido'),
+    // Opcional: si no viene, el abono se queda con la suya.
+    body('moneda').optional().isIn(['ARS', 'USD']).withMessage('Moneda inválida'),
+    body('precio')
+        .if((_v, { req }) => req.body?.tipo === 'fijo')
+        .isFloat({ min: 0 }).withMessage('El precio debe ser un número válido'),
+    ...tarifaRules.filter(regla => !esReglaDe(regla, 'tipo')),
     validator
 ];
 

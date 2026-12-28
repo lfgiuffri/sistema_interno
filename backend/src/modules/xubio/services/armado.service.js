@@ -112,6 +112,23 @@ const porcentajeIva = (producto, tasas) => {
 };
 
 /**
+ * Texto de la línea de la factura: qué se cobra y, si el abono no es de precio fijo, cómo se
+ * llegó a ese monto.
+ *
+ * Se recorta a 255 porque es lo que admite el snapshot que se guarda de cada facturación, y
+ * un texto que viaja a Xubio entero pero se guarda cortado dejaría la factura y nuestro
+ * registro diciendo cosas distintas.
+ * @param {object} abono - Abono.
+ * @param {object} [servicio] - Servicio del abono (respaldo si no hay descripción).
+ * @param {string|null} detalle - Detalle de la tarifa, o null si el abono es de precio fijo.
+ * @returns {string} La descripción de la línea.
+ */
+const lineaDescripcion = (abono, servicio, detalle) => {
+    const base = abono?.descripcion?.trim() || servicio?.nombre || '';
+    return [base, detalle].filter(Boolean).join(' — ').slice(0, 255);
+};
+
+/**
  * Arma los comprobantes de un lote de abonos, sin emitir nada.
  * @param {object} models - Modelos de la app.
  * @param {object} opciones - `{ abonoIds, anio, mes, fecha }`.
@@ -122,9 +139,26 @@ export const armarComprobantes = async (models, { abonoIds, anio, mes, fecha = n
 
     const abonos = await models.Abono.findAll({
         where: { id: { [Op.in]: abonoIds } },
-        attributes: ['id', 'descripcion', 'clienteId', 'servicioId', 'formaFacturacionId', 'moneda', 'precio', 'xubioProductoId'],
+        attributes: ['id', 'descripcion', 'clienteId', 'servicioId', 'formaFacturacionId', 'moneda', 'precio',
+            'xubioProductoId', 'tipo', 'cantidad', 'cantidadMinima', 'etiquetaCantidad'],
         raw: true
     });
+
+    // La tabla de precios de los abonos escalonados, en UNA consulta aparte y no como include:
+    // el `raw: true` de arriba aplanaría el hasMany y multiplicaría los abonos por sus tramos.
+    // Solo se usa para redactar la línea; el MONTO ya está calculado en `abonos.precio`.
+    const tramosPorAbono = new Map();
+    if (models.AbonoTramo) {
+        const filasTramos = await models.AbonoTramo.findAll({
+            where: { abonoId: { [Op.in]: abonoIds } },
+            order: [['orden', 'ASC'], ['id', 'ASC']],
+            raw: true
+        });
+        for (const t of filasTramos) {
+            if (!tramosPorAbono.has(t.abonoId)) tramosPorAbono.set(t.abonoId, []);
+            tramosPorAbono.get(t.abonoId).push(t);
+        }
+    }
 
     const idsDe = (campo) => [...new Set(abonos.map(a => a[campo]).filter(v => v != null))];
     const [clientes, servicios, formas, config, cotizacion, redondeo] = await Promise.all([
@@ -149,7 +183,7 @@ export const armarComprobantes = async (models, { abonoIds, anio, mes, fecha = n
     // vía). Se importa en vez de copiar la fórmula porque la regla no es obvia —redondea CADA
     // abono al convertirlo y recién después suma— y con dos copias la misma empresa daría dos
     // totales distintos en dos pantallas.
-    const { precioEnPesos } = await import('../../abonos/services/abono.service.js');
+    const { precioEnPesos, detalleAbono } = await import('../../abonos/services/abono.service.js');
 
     const { resueltos, faltantes } = await resolverProductos(models, abonos, servicios, formas);
     const pvPorId = await puntosDeVenta(models);
@@ -220,7 +254,12 @@ export const armarComprobantes = async (models, { abonoIds, anio, mes, fecha = n
                 // La descripción del abono es lo que la empresa pone hoy en la línea. Si está
                 // vacía cae al nombre del servicio: una línea sin texto en la factura del
                 // cliente no dice qué le están cobrando.
-                descripcion: abono.descripcion?.trim() || servicio?.nombre || '',
+                //
+                // En un abono por usuario o por plan se le suma CÓMO se llegó al monto
+                // («15 usuarios × USD 8», «Plan Pro»). El producto de Xubio sigue saliendo
+                // del monto total, así que sin este texto la factura mostraría un número que
+                // el cliente no puede verificar contra lo que tiene contratado.
+                descripcion: lineaDescripcion(abono, servicio, detalleAbono(abono, tramosPorAbono.get(abono.id) ?? [])),
                 productoId: resuelto.productoId,
                 productoNombre: resuelto.nombre,
                 via: resuelto.via,

@@ -16,7 +16,7 @@ import {
 } from 'ionicons/icons'
 import { descargarCsv } from '@/composables/useCsv'
 import api from '@/services/api'
-import { useAbonosStore, type Abono, type AbonoFiltros } from '@/stores/abonos'
+import { useAbonosStore, ETIQUETA_TIPO, type Abono, type AbonoFiltros } from '@/stores/abonos'
 import CotizacionDolar from '@/components/shared/CotizacionDolar.vue'
 import ThOrdenable from '@/components/shared/ThOrdenable.vue'
 import { useOrdenRemoto } from '@/composables/useOrdenTabla'
@@ -31,7 +31,7 @@ const meStore = useMeStore()
 const toast = useToast()
 const router = useRouter()
 
-const filtros = ref<AbonoFiltros>({ estado: '', moneda: '', activo: '', search: '', formaFacturacionId: '' })
+const filtros = ref<AbonoFiltros>({ estado: '', moneda: '', tipo: '', activo: '', search: '', formaFacturacionId: '' })
 
 /**
  * Formas de facturación para el filtro. Se piden una sola vez al entrar: es un catálogo chico
@@ -134,12 +134,27 @@ function estadoActualizacion(abono: Abono): { clase: string; texto: string } | n
   return null
 }
 
+/**
+ * Qué se contrató, en una línea: «15 usuarios», «Plan Pro». Vacío en los de precio fijo.
+ *
+ * Solo LEE lo que ya vino en la fila; no recalcula el precio —esa regla vive en el servidor—
+ * así que no hay forma de que esta columna y el monto de al lado se contradigan.
+ */
+function resumenTarifa(a: Abono): string {
+  if (a.tipo === 'por_usuario') {
+    return a.cantidad != null ? `${a.cantidad} ${(a.etiquetaCantidad || 'usuarios').toLowerCase()}` : 'sin cantidad'
+  }
+  if (a.tipo === 'plan') return a.tramos?.find(t => t.contratado)?.nombre || 'sin variante'
+  return ''
+}
+
 /** Export CSV de la página actual del listado (mejora §10.8). */
 function exportarCsv(): void {
   descargarCsv('abonos',
-    ['Cliente', 'Servicio', 'Descripción', 'Moneda', 'Precio', 'Inicio', 'Período (meses)', 'Próx. actualización', 'Activo'],
+    ['Cliente', 'Servicio', 'Descripción', 'Moneda', 'Precio', 'Tipo', 'Contratado', 'Inicio', 'Período (meses)', 'Próx. actualización', 'Activo'],
     abonosStore.rows.map(a => [
       a.cliente?.nombre, a.servicio?.nombre, a.descripcion ?? '', a.moneda, a.precio,
+      ETIQUETA_TIPO[a.tipo ?? 'fijo'], resumenTarifa(a),
       a.fechaInicio, a.periodoMeses, a.proximaActualizacion ?? '', a.activo ? 'Sí' : 'No',
     ]))
 }
@@ -220,6 +235,10 @@ onIonViewWillEnter(() => { if (loadedOnce) void load() })
             <option value="ARS">Pesos</option>
             <option value="USD">Dólares</option>
           </select>
+          <select v-model="filtros.tipo" class="ds-input h-9 w-44" @change="onFiltro">
+            <option value="">Tipo: todos</option>
+            <option v-for="(etiqueta, clave) in ETIQUETA_TIPO" :key="clave" :value="clave">{{ etiqueta }}</option>
+          </select>
           <!-- El backend ya filtraba por `formaFacturacionId`: solo faltaba el control. -->
           <select v-model="filtros.formaFacturacionId" class="ds-input h-9 w-52" @change="onFiltro">
             <option value="">Forma: todas</option>
@@ -288,6 +307,9 @@ onIonViewWillEnter(() => { if (loadedOnce) void load() })
                     <span class="ds-badge-neutral !h-[18px] !text-2xs font-mono">{{ abono.moneda }}</span>
                     <span class="tnum font-medium text-ink">{{ fmtMoneda(abono.precio, abono.moneda) }}</span>
                   </div>
+                  <p v-if="abono.tipo && abono.tipo !== 'fijo'" class="text-2xs text-ink-faint">
+                    {{ ETIQUETA_TIPO[abono.tipo] }} · {{ resumenTarifa(abono) }}
+                  </p>
                 </td>
                 <td>
                   <div class="flex items-center gap-2">
@@ -326,7 +348,7 @@ onIonViewWillEnter(() => { if (loadedOnce) void load() })
                     <div class="w-10 h-10 rounded-lg bg-surface-2 grid place-items-center mb-3">
                       <IonIcon :icon="walletOutline" class="text-[18px] text-ink-faint" />
                     </div>
-                    <p class="text-sm font-medium text-ink">{{ filtros.search || filtros.estado || filtros.moneda || filtros.formaFacturacionId ? 'Sin resultados con estos filtros' : 'Todavía no hay abonos' }}</p>
+                    <p class="text-sm font-medium text-ink">{{ filtros.search || filtros.estado || filtros.moneda || filtros.tipo || filtros.formaFacturacionId ? 'Sin resultados con estos filtros' : 'Todavía no hay abonos' }}</p>
                     <p class="text-xs text-ink-faint mt-1">Creá el primero con «Nuevo abono».</p>
                   </div>
                 </td>

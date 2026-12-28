@@ -23,6 +23,7 @@ App de administración de Positive Media: **single-tenant**, modular (backend No
 | [vault.md](vault.md) | secretos cifrados (AES-256-GCM) |
 | [config-registry.md](config-registry.md) | config tipada por secciones (qué es configurable, env vars, secretos enmascarados) |
 | [migrations.md](migrations.md) | migraciones versionadas, idempotencia, runner al boot |
+| [modules/abonos.md](modules/abonos.md) | **cómo se calcula el precio de un abono**: los tres tipos (fijo / por usuario / plan), por qué el escalonado es PLANO y no progresivo, el mínimo como piso de facturación, los cuatro caminos por los que un monto se puede mover y cuál de ellos corre el reloj de actualización |
 | [modules/xubio.md](modules/xubio.md) | integración con el **ERP Xubio**: por qué su API NO tiene abonos (y qué significa eso para el agrupamiento N→1), los 25+10 campos obligatorios de un comprobante, OAuth2 y las tres limitaciones que condicionan el diseño |
 | [modules/mantenimiento.md](modules/mantenimiento.md) | monitoreo de servidores (agente, métricas, umbrales) y de sitios web (marcador, RDAP, TLS), incidentes, alertas y watchdog externo |
 | [notificaciones.md](notificaciones.md) | los tres canales (campana, Web Push del navegador, FCM nativo): cómo funciona cada uno, claves VAPID y por qué «Probar» fallaba en Chrome |

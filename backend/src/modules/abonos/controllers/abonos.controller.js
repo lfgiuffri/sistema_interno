@@ -99,7 +99,55 @@ export const update = async (req, res) => {
     try {
         const data = matchedData(req);
         delete data.id;
-        const abono = await svc.updateAbono(req.models, req.params.id, data);
+        // El userId va porque un cambio de CANTIDAD escribe en el historial de precios: es
+        // el único campo del PUT que mueve lo que se le factura al cliente.
+        const abono = await svc.updateAbono(req.models, req.params.id, data, req.user?.id ?? null);
+        if (!abono) return await responseManager(404, 'Abono no encontrado', req, res, false);
+        if (req.io) req.io.to('app').emit('abono:updated', abono);
+        return await responseManager(200, abono, req, res, false);
+    } catch (e) { return bizCatch(e, req, res); }
+};
+
+/**
+ * POST /abonos/tarifa/calcular — qué precio da una tarifa. No escribe ni necesita un abono.
+ * @param {import('express').Request} req - Request.
+ * @param {import('express').Response} res - Response.
+ * @returns {Promise<void>}
+ */
+export const tarifaCalcular = async (req, res) => {
+    try {
+        const data = await svc.calcularTarifaPropuesta(req.models, matchedData(req));
+        return await responseManager(200, data, req, res, false);
+    } catch (e) { return bizCatch(e, req, res); }
+};
+
+/**
+ * POST /abonos/:id/tarifa/preview — qué precio queda si se aplica esa tabla. No escribe.
+ * @param {import('express').Request} req - Request.
+ * @param {import('express').Response} res - Response.
+ * @returns {Promise<void>}
+ */
+export const tarifaPreview = async (req, res) => {
+    try {
+        const data = matchedData(req);
+        delete data.id;
+        const preview = await svc.previewTarifa(req.models, req.params.id, data);
+        if (!preview) return await responseManager(404, 'Abono no encontrado', req, res, false);
+        return await responseManager(200, preview, req, res, false);
+    } catch (e) { return bizCatch(e, req, res); }
+};
+
+/**
+ * PUT /abonos/:id/tarifa — redefine el tipo de precio y la tabla, y anota el cambio.
+ * @param {import('express').Request} req - Request.
+ * @param {import('express').Response} res - Response.
+ * @returns {Promise<void>}
+ */
+export const tarifaAplicar = async (req, res) => {
+    try {
+        const data = matchedData(req);
+        delete data.id;
+        const abono = await svc.aplicarTarifa(req.models, req.user?.id ?? null, req.params.id, data);
         if (!abono) return await responseManager(404, 'Abono no encontrado', req, res, false);
         if (req.io) req.io.to('app').emit('abono:updated', abono);
         return await responseManager(200, abono, req, res, false);

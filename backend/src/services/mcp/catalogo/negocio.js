@@ -96,6 +96,7 @@ export default [
             servicioId: id('Filtrar por servicio.'),
             formaFacturacionId: id('Filtrar por forma de facturación.'),
             moneda: opcion(['ARS', 'USD'], 'Moneda del abono.'),
+            tipo: opcion(['fijo', 'por_usuario', 'plan'], 'Cómo se calcula el precio: fijo (un monto), por_usuario (precio unitario por tramos) o plan (variantes negociadas).'),
             periodoMeses: { type: 'integer', minimum: 1, description: 'Período de actualización de precio, en meses.' },
             activo: opcion(['true', 'false'], 'Solo activos o solo inactivos.'),
             estado: opcion(['vencido', 'proximo', 'aldia'], 'Estado de actualización de precio.')
@@ -113,6 +114,7 @@ export default [
             servicioId: id('Filtrar por servicio.'),
             formaFacturacionId: id('Filtrar por forma de facturación.'),
             moneda: opcion(['ARS', 'USD'], 'Moneda del abono.'),
+            tipo: opcion(['fijo', 'por_usuario', 'plan'], 'Cómo se calcula el precio: fijo (un monto), por_usuario (precio unitario por tramos) o plan (variantes negociadas).'),
             activo: opcion(['true', 'false'], 'Solo activos o solo inactivos.'),
             estado: opcion(['vencido', 'proximo', 'aldia'], 'Estado de actualización.')
         }
@@ -141,7 +143,7 @@ export default [
         nombre: 'abonos_crear',
         capability: 'abonos:create',
         escribe: true,
-        descripcion: 'Crea un abono. Nace INACTIVO salvo que se mande activo=true: así no entra en la facturación hasta que alguien lo revise. Un abono es ARS o USD, nunca las dos.',
+        descripcion: 'Crea un abono. Nace INACTIVO salvo que se mande activo=true: así no entra en la facturación hasta que alguien lo revise. Un abono es ARS o USD, nunca las dos. ⚠️ El `tipo` decide de dónde sale el precio: en `fijo` se manda `precio` y en `por_usuario`/`plan` lo CALCULA la tabla de `tramos`, así que un `precio` que venga se descarta. Para ver cuánto daría una tabla antes de crear nada, usá abonos_tarifa_calcular.',
         metodo: 'POST',
         path: '/abonos',
         entrada: {
@@ -150,20 +152,40 @@ export default [
             formaFacturacionId: id('Forma de facturación.'),
             descripcion: texto('Descripción del abono.'),
             moneda: opcion(['ARS', 'USD'], 'Moneda.'),
-            precio: numero('Precio en pesos (si moneda=ARS).'),
-            precioUsd: numero('Precio en dólares (si moneda=USD).'),
+            precio: numero('Precio del abono, en su moneda. SOLO para tipo=fijo: en los otros lo calcula la tabla de tramos.'),
+            tipo: opcion(['fijo', 'por_usuario', 'plan'], 'Cómo se calcula el precio (default fijo, que es el comportamiento de siempre).'),
+            cantidad: { type: ['integer', 'null'], description: 'Cuántas unidades tiene contratadas el cliente (solo por_usuario).' },
+            cantidadMinima: { type: ['integer', 'null'], description: 'Piso de FACTURACIÓN, no una validación: con mínimo 5 y 3 usuarios reales se cobran 5 y la cantidad real se guarda igual.' },
+            etiquetaCantidad: texto('Qué se cuenta en este abono: Usuarios, Sitios, Conexiones, Pedidos por mes… Default "usuarios".'),
+            etiquetaImporte: texto('Qué mide la columna de importe del plan: Facturación mensual, Pedidos…'),
+            tramos: {
+                type: 'array',
+                description: 'Tabla de precios del abono. Obligatoria si tipo es por_usuario o plan; se ignora en fijo. En por_usuario el precio de cada fila es UNITARIO y se multiplica por la cantidad; en plan es el TOTAL del abono. Un tope en null significa SIN TOPE (la fila "más de"): puede haber una sola así, y en por_usuario los topes no se repiten. En plan cada fila necesita nombre y exactamente UNA lleva contratado=true.',
+                items: {
+                    type: 'object',
+                    properties: {
+                        nombre: texto('Nombre de la variante (solo plan).'),
+                        hastaCantidad: { type: ['integer', 'null'], description: 'Tope de cantidad, inclusive. null = sin tope.' },
+                        hastaImporte: { type: ['number', 'null'], description: 'Tope de importe (solo plan). null = sin tope.' },
+                        precio: numero('Precio de la fila, en la moneda del abono.'),
+                        contratado: bool('Si es la variante contratada (solo plan, exactamente una).')
+                    },
+                    required: ['precio']
+                }
+            },
             periodoMeses: { type: 'integer', minimum: 1, description: 'Cada cuántos meses se ACTUALIZA el precio.' },
             fechaInicio: fecha('Inicio del abono'),
             observaciones: texto('Notas.'),
             activo: bool('Si nace activo (default false).')
         },
-        requeridos: ['clienteId', 'servicioId', 'moneda', 'precio', 'fechaInicio', 'periodoMeses']
+        // `precio` ya no es obligatorio: en los tipos escalonados sale de la tabla.
+        requeridos: ['clienteId', 'servicioId', 'moneda', 'fechaInicio', 'periodoMeses']
     },
     {
         nombre: 'abonos_editar',
         capability: 'abonos:update',
         escribe: true,
-        descripcion: '⚠️ REEMPLAZO COMPLETO: valida como un alta y pisa todos los campos, así que leé primero con abonos_ver y reenviá todo. El PRECIO no entra: el endpoint no lo acepta y lo descarta si viene. Para cambiar un monto está abonos_actualizar_precios_preview + _aplicar, que deja la fila en el historial con el precio anterior, el nuevo y la cotización del día.',
+        descripcion: '⚠️ REEMPLAZO COMPLETO: valida como un alta y pisa todos los campos, así que leé primero con abonos_ver y reenviá todo. NO entran por acá el precio, el tipo, el mínimo ni los tramos: el endpoint los descarta. Para cambiar un monto está abonos_actualizar_precios_preview + _aplicar; para redefinir el tipo o la tabla de precios, abonos_tarifa_aplicar. Los dos dejan fila en el historial. Lo único de acá que SÍ mueve el monto es `cantidad` en un abono por usuario: al cambiarla el servidor recalcula el precio y lo anota, sin correr la fecha de próxima actualización (esa marca la revisión del período, que es otra cosa).',
         metodo: 'PUT',
         path: '/abonos/{id}',
         entrada: {
@@ -172,12 +194,101 @@ export default [
             servicioId: id('Servicio.'),
             formaFacturacionId: id('Forma de facturación.'),
             descripcion: texto('Descripción.'),
-            moneda: opcion(['ARS', 'USD'], 'Moneda.'),
+            moneda: opcion(['ARS', 'USD'], 'Moneda. ⚠️ En un abono por usuario o por plan NO se cambia acá (los precios de la tabla están en ella): da 400 y hay que usar abonos_tarifa_aplicar.'),
+            cantidad: { type: ['integer', 'null'], description: 'Unidades contratadas (solo por_usuario). Cambiarla recalcula el precio y deja historial. Mandá la actual si no la querés tocar.' },
+            etiquetaCantidad: texto('Qué se cuenta en este abono. Mandá el valor actual: si no viaja, se borra.'),
+            etiquetaImporte: texto('Qué mide la columna de importe del plan. Mandá el valor actual: si no viaja, se borra.'),
             fechaInicio: fecha('Inicio del abono'),
             periodoMeses: { type: 'integer', minimum: 1, description: 'Período de actualización, en meses.' },
             observaciones: texto('Notas.')
         },
         requeridos: ['id', 'clienteId', 'servicioId', 'moneda', 'fechaInicio', 'periodoMeses']
+    },
+    {
+        nombre: 'abonos_tarifa_calcular',
+        capability: 'abonos:read',
+        escribe: false,
+        // POST que NO escribe: una tabla de precios no entra en una query string. La excepción
+        // se declara acá porque `verificarCatalogo` exige que todo lo que no sea GET escriba.
+        soloLectura: true,
+        descripcion: 'Calculadora: qué precio da una tabla de precios, sin tocar ningún abono. Sirve para armar una tarifa antes de crearla o de cambiarla. ⚠️ El escalonado es PLANO, no progresivo: con "hasta 10 → 10, hasta 20 → 8", 15 usuarios pagan 15 × 8 = 120, no 10×10 + 5×8. Devuelve también el detalle legible y el equivalente en pesos.',
+        metodo: 'POST',
+        path: '/abonos/tarifa/calcular',
+        entrada: {
+            tipo: opcion(['fijo', 'por_usuario', 'plan'], 'Cómo se calcula el precio.'),
+            moneda: opcion(['ARS', 'USD'], 'Moneda en la que están los precios de la tabla.'),
+            precio: numero('Precio, solo si tipo=fijo.'),
+            cantidad: { type: ['integer', 'null'], description: 'Unidades contratadas (solo por_usuario).' },
+            cantidadMinima: { type: ['integer', 'null'], description: 'Piso de facturación.' },
+            etiquetaCantidad: texto('Qué se cuenta (para el detalle legible).'),
+            etiquetaImporte: texto('Qué mide la columna de importe del plan.'),
+            tramos: {
+                type: 'array',
+                description: 'Tabla de precios del abono. Obligatoria si tipo es por_usuario o plan; se ignora en fijo. En por_usuario el precio de cada fila es UNITARIO y se multiplica por la cantidad; en plan es el TOTAL del abono. Un tope en null significa SIN TOPE (la fila "más de"): puede haber una sola así, y en por_usuario los topes no se repiten. En plan cada fila necesita nombre y exactamente UNA lleva contratado=true.',
+                items: {
+                    type: 'object',
+                    properties: {
+                        nombre: texto('Nombre de la variante (solo plan).'),
+                        hastaCantidad: { type: ['integer', 'null'], description: 'Tope de cantidad, inclusive. null = sin tope.' },
+                        hastaImporte: { type: ['number', 'null'], description: 'Tope de importe (solo plan). null = sin tope.' },
+                        precio: numero('Precio de la fila, en la moneda del abono.'),
+                        contratado: bool('Si es la variante contratada (solo plan, exactamente una).')
+                    },
+                    required: ['precio']
+                }
+            }
+        },
+        requeridos: ['tipo', 'moneda']
+    },
+    {
+        nombre: 'abonos_tarifa_preview',
+        capability: 'abonos:actualizar-precio',
+        escribe: false,
+        soloLectura: true,
+        // Es además la vista previa de `abonos_tarifa_aplicar`: la confirmación la corre con
+        // los mismos argumentos, así que la persona ve el número REAL que calculó el sistema
+        // y no una descripción de lo que se pidió.
+        emiteTokenPara: 'abonos_tarifa_aplicar',
+        resumir: (data) => {
+            const d = data || {};
+            const mon = d.moneda || '';
+            return [
+                `Precio del abono: ${d.precioAnterior} ${mon} → ${d.precioNuevo} ${mon}`,
+                d.detalle ? `Queda como: ${d.detalle}` : '',
+                d.cantidadAnterior !== d.cantidadNueva ? `Cantidad: ${d.cantidadAnterior ?? '—'} → ${d.cantidadNueva ?? '—'}` : '',
+                mon === 'USD' && d.precioPesos ? `Equivale a $ ${d.precioPesos} con la cotización de hoy (${d.cotizacion}).` : '',
+                '\nSe reemplaza la tabla de precios entera, queda registrado en el historial y se reinicia el período de actualización.'
+            ].filter(Boolean).join('\n');
+        },
+        descripcion: 'Qué precio quedaría si a ESTE abono se le aplicara esa tarifa, comparado con el que tiene hoy. No escribe nada. Para aplicarlo, abonos_tarifa_aplicar.',
+        metodo: 'POST',
+        path: '/abonos/{id}/tarifa/preview',
+        entrada: {
+            id: id('Id del abono.'),
+            tipo: opcion(['fijo', 'por_usuario', 'plan'], 'Cómo se calcula el precio.'),
+            moneda: opcion(['ARS', 'USD'], 'Moneda nueva, si cambia. Si no viaja, se queda con la suya.'),
+            precio: numero('Precio, solo si tipo=fijo.'),
+            cantidad: { type: ['integer', 'null'], description: 'Unidades contratadas (solo por_usuario).' },
+            cantidadMinima: { type: ['integer', 'null'], description: 'Piso de facturación.' },
+            etiquetaCantidad: texto('Qué se cuenta.'),
+            etiquetaImporte: texto('Qué mide la columna de importe del plan.'),
+            tramos: {
+                type: 'array',
+                description: 'Tabla de precios del abono. Obligatoria si tipo es por_usuario o plan; se ignora en fijo. En por_usuario el precio de cada fila es UNITARIO y se multiplica por la cantidad; en plan es el TOTAL del abono. Un tope en null significa SIN TOPE (la fila "más de"): puede haber una sola así, y en por_usuario los topes no se repiten. En plan cada fila necesita nombre y exactamente UNA lleva contratado=true.',
+                items: {
+                    type: 'object',
+                    properties: {
+                        nombre: texto('Nombre de la variante (solo plan).'),
+                        hastaCantidad: { type: ['integer', 'null'], description: 'Tope de cantidad, inclusive. null = sin tope.' },
+                        hastaImporte: { type: ['number', 'null'], description: 'Tope de importe (solo plan). null = sin tope.' },
+                        precio: numero('Precio de la fila, en la moneda del abono.'),
+                        contratado: bool('Si es la variante contratada (solo plan, exactamente una).')
+                    },
+                    required: ['precio']
+                }
+            }
+        },
+        requeridos: ['id', 'tipo']
     },
     {
         nombre: 'abonos_activar',

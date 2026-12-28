@@ -175,7 +175,7 @@ la causa**: pasa también sobre una instancia.
 Esto importa porque **desarrollo corre con `mariadb` y producción con `mysql`**
 (`docs/deploy-vps-oracle.md`): el mismo código devuelve tipos distintos en las dos máquinas y
 SIEMPRE anda en la que se prueba. No tira un error — devuelve otro tipo y el código sigue.
-Costó tres bugs mudos, los tres encontrados juntos el 2026-12-15:
+Costó cuatro bugs mudos, tres de ellos encontrados juntos el 2026-12-15:
 
 - **La ficha del servidor no renderizaba.** `servidor_metricas.discos` llegaba como texto; un
   string tiene `.length`, así que el `v-if` daba true, el `v-for` iteraba CARACTERES y el
@@ -186,6 +186,14 @@ Costó tres bugs mudos, los tres encontrados juntos el 2026-12-15:
 - **Ningún webhook se disparaba.** `eventMatches` arranca con `Array.isArray(...)`: correcto
   en sí mismo, pero con un string ninguna suscripción matcheaba nunca. Sin error, sin entrega
   fallida, sin nada que mirar en el historial.
+- **No se podía autorizar NINGÚN conector MCP** (encontrado el 2026-12-28). `redirectPermitido`
+  leía `oauth_clients.redirectUris` —columna JSON— con el mismo `Array.isArray(...)`: con un
+  string la lista blanca quedaba vacía y toda autorización moría con «el redirect_uri no
+  coincide con el que registró el cliente», un mensaje que culpa al cliente. En producción no
+  se ve porque ahí MySQL 8 tiene JSON NATIVO y `mysql2` sí lo parsea; se ve **corriendo el
+  backend local con `DBDRIVER=mysql`**, que es justamente el chequeo que esta regla pide. Lo
+  tapaba todo: con eso roto, M30 y M31 (12 tests) fallaban y no se podía verificar nada más
+  con el conector de producción.
 
 **La regla**: toda lectura de una columna JSON pasa por **`jsonColumna` / `jsonColumnaArray`**
 (`libs/jsonColumna.js`, en el barrel). Son idempotentes, así que el mismo código sirve con los
@@ -365,6 +373,77 @@ ninguno — por eso los dos bugs llegaron a producción.
   servidor tira es peor que uno que no se puede tocar. El único camino al monto sigue siendo
   «Actualizar precio». Lo cubre **M11.22**, y M11.17/M11.19 pasaron a mover el precio por el
   flujo real en vez de por el PUT.
+  **Los abonos tienen TIPO** (2026-12-28, migración `0029`, doc en `docs/modules/abonos.md`):
+  `fijo` (lo que hubo siempre), `por_usuario` y `plan`. La clave del diseño es que **`tipo` dice
+  cómo se LLEGA al precio y `abonos.precio` sigue siendo el precio**: todo lo que factura, suma
+  o informa (listado, resumen, totales por forma, grilla, vista previa, payload de Xubio) lee esa
+  columna y no sabe que esto existe. Los abonos que ya existían quedaron en `fijo`, así que la
+  migración no mueve un solo monto. La tabla de precios (`abono_tramos`) es **de cada abono, no
+  de un catálogo**: no hay planes fijos, cada uno se negocia con su cliente — y eso es lo que
+  hace seguro reemplazar el conjunto entero al editarlo. Una sola tabla sirve para los dos tipos
+  escalonados porque tienen la misma forma; cambia qué significa el precio de la fila (unitario
+  en `por_usuario`, total del abono en `plan`).
+  🔴 **El escalonado es PLANO, no progresivo**: con «hasta 10 → USD 10 · hasta 20 → USD 8», 15
+  usuarios pagan 15 × 8 = **120**, no 10×10 + 5×8 = 140. Es la regla que cambia todos los números
+  y la prueba **M11.23** afirmando los dos lados. Corolario que no es un error: el total puede
+  BAJAR al sumar una unidad (20 usuarios = 160, 21 = 105); eso lo decide cómo se carguen los
+  tramos, no el código. ⚠️ `cantidadMinima` es un **piso de FACTURACIÓN, no una validación**: con
+  mínimo 5 y 3 usuarios se cobran 5 pero el abono guarda 3, porque la cantidad real es el dato
+  cierto y un cliente que se achica tiene que poder seguir facturándose. ⚠️ Una cantidad que la
+  tabla no cubre **bloquea**: no hay precio acordado para ella y elegir un tramo sería cobrar un
+  número que nadie negoció.
+  🔴 **Hay CUATRO caminos a un monto y los cuatro dejan fila en `abono_actualizaciones`**: la
+  masiva, `PUT /abonos/:id/tarifa` (redefinir tipo + tabla, `abonos:actualizar-precio`), el
+  cambio de **cantidad** por el PUT común, y el alta. ⚠️ **El cambio de cantidad NO corre
+  `fechaUltimaActualizacion`** y la redefinición de tarifa **sí**: ese reloj marca el ciclo de
+  REVISIÓN de precio, y si sumar un usuario lo reiniciara, el abono que más se mueve sería el que
+  nunca aparece en «por actualizar». ⚠️ El PUT descarta `precio`/`tipo`/`cantidadMinima`/`tramos`
+  en **dos capas que alcanzan solas** (validator + service): para ver fallar M11.27 hay que
+  romper las dos. La `moneda` de un abono escalonado da **400** en vez de ignorarse —los precios
+  de la tabla están en ella y el redondeo depende de cuál sea—, y se cambia por `/tarifa`.
+  🔴 **La masiva escribe los precios NUEVOS de los tramos, no solo el total**: el total sale de
+  la tabla, así que dejarla vieja haría que el próximo recálculo (un usuario más) deshiciera el
+  aumento en silencio. Lo cubre M11.30, que suma un usuario después de aplicar el 10%.
+  ⚠️ La regla vive en `calcularPrecio()` y por eso existe `POST /abonos/tarifa/calcular`
+  (`abonos:read`): una calculadora pura, sin abono, que el formulario de alta llama en cada
+  cambio. La alternativa era reimplementar en TypeScript el escalonado plano + el piso + el
+  redondeo por moneda, que es cómo la pantalla termina prometiendo un número y la base guardando
+  otro. Es un POST que no escribe → el catálogo del MCP lo declara `soloLectura: true`.
+  ⚠️ `facturaciones` congela ahora `cantidad` y `detalle` («15 usuarios × USD 8»), porque
+  `precio` solo dice cuánto salió y no por qué; ese mismo texto va en la **descripción de la
+  línea** del comprobante de Xubio. 🔴 **La regla del producto de Xubio no cambió**: sigue
+  buscando `«<base> <monto>»` por nombre exacto sobre el total calculado y **bloquea si no
+  existe** — decisión del negocio, consistente con «sin mapeo completo no se factura»; el escape
+  para los montos que no justifiquen un producto nuevo es `abonos.xubioProductoId`, que ya
+  existía. Tests **M11.23-33** (los cinco centrales verificados rompiendo la regla a propósito) y
+  **M11.U1-U4** de UI (verificados con el bug de leer el envelope un nivel de menos).
+  🔴 **Un `DELETE` que no matchea nada toma un gap lock y deadlockea** (encontrado al correr la
+  suite completa, no de a un test): `reemplazarTramos` hacía `DELETE … WHERE abonoId = X`
+  también al CREAR, donde por definición no hay nada que borrar, y en InnoDB ese DELETE vacío
+  toma un gap lock EXCLUSIVO sobre el **supremum** del índice —el hueco «desde el último
+  abonoId hasta el infinito», justo donde caen todos los abonos nuevos—. Dos altas simultáneas
+  lo toman las dos y después cada una necesita su *insert intention* ahí: deadlock. Medido: **9
+  de 12 altas en paralelo daban 500**. Ahora se consulta primero y se borra **por clave
+  primaria**, que toma locks de registro y no gaps del índice secundario. ⚠️ El `retry` por
+  deadlock de Sequelize NO salva esto: la transacción ya viene abortada. ⚠️ Y el `catch` tapaba
+  la causa — un `tx.rollback()` sobre una transacción que la base ya deshizo tira su propio
+  error y REEMPLAZA al original, así que el deadlock llegaba como «Transaction cannot be rolled
+  back…». Va con guard `if (!tx.finished)`. Lo cubre **M11.34**, que es **en paralelo a
+  propósito**: de a una andaba perfecto y por eso los otros once tests pasaron la primera vez.
+  🔴 **El mismo mecanismo estaba en la FACTURACIÓN**, que es la parte que mueve plata: el
+  re-chequeo contra la doble facturación iba con `SELECT … FOR UPDATE` sobre `facturaciones`, y
+  como lo normal es que el período todavía no esté facturado, no matcheaba nada y tomaba el gap
+  del índice `(anio, mes)` — así que dos facturaciones simultáneas de abonos **sin relación** se
+  trababan. Ahora el lock va sobre la fila del ABONO por clave primaria: serializa lo que hay
+  que serializar y nada más. La protección no se debilitó (medido: sin lock aparece la
+  facturación duplicada; con él, nunca). Lo cubre **M11.35**, que tuvo que MEDIRSE para servir:
+  los pedidos van por `fetch` y no por `adminApi` —un `APIRequestContext` de Playwright
+  **serializa** lo que sale de él, así que un `Promise.all` sobre él no es concurrencia— y la
+  cantidad está calibrada (sin lock, 6 pedidos lo destapan en 2 de 6 vueltas y 12 en 4 de 6, así
+  que van 4 vueltas de 12). La primera versión del test pasaba en verde con el lock sacado.
+  ⚠️ **El mismo patrón está en otros cuatro lugares** y no se tocó acá: `empleado.service.js`
+  (EmpleadoArea), `espacio.service.js` y `docEspacio.service.js` (las matrices de accesos) y
+  `trabajo.service.js` (ServidorSitio, que lo escriben los agentes en paralelo).
 
 - ✅ **Fase 3** — proyectos + cobranzas: módulo `proyectos` (5 estados + 5 fechas de ciclo de
   vida independientes — solo `fechaEstimadaEntrega` alimenta alertas, ventana 5 días; cerrados
@@ -1502,6 +1581,11 @@ Expone la API como herramientas de Claude. Doc completa en `docs/mcp.md`.
   contestaba 200 y bien); el error solo salía por la consola del navegador. Lo cubre **M31.U1**,
   que afirma que el CONTENIDO está y no solo que no hay errores: un test que mirara la consola
   pasaría con media pantalla en blanco. Verificado volviendo a poner el bug.
+- ⚠️ **`redirectUris` es una columna JSON y va por `jsonColumnaArray`** (2026-12-28). Leerla
+  con `Array.isArray(...)` deja la lista blanca vacía con el conector `mysql` y **ninguna
+  autorización se puede completar**; ver § El CONECTOR cambia los tipos que se leen. No se nota
+  en producción (MySQL 8 tiene JSON nativo) ni en desarrollo (`mariadb` parsea): solo con el
+  backend local en `DBDRIVER=mysql`.
 - Tests **M30** (OAuth, 9), **M31** (el MCP, 8, hablando con un cliente MCP de verdad) y
   **M31.U1** (que la pantalla del conector renderiza).
 

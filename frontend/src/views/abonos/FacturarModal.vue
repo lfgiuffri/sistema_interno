@@ -250,6 +250,10 @@ async function aplicar(): Promise<void> {
                       <td>
                         <p class="font-medium text-ink">{{ r.cliente }}</p>
                         <p class="text-2xs text-ink-faint">{{ r.servicio }}{{ r.descripcion ? ` · ${r.descripcion}` : '' }}</p>
+                        <!-- Qué se está cobrando en los abonos que no son de precio fijo:
+                             sin esto la fila muestra un monto que no se puede verificar
+                             contra lo que el cliente tiene contratado. -->
+                        <p v-if="r.detalle" class="text-2xs text-ink-soft">{{ r.detalle }}</p>
                       </td>
                       <td class="tnum">{{ fmtMoneda(Number(r.montoPesos)) }}</td>
                       <td>

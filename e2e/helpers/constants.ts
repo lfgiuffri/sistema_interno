@@ -99,6 +99,7 @@ export const ROUTES = {
   usuarios: '/usuarios',
   roles: '/roles',
   settings: '/configuracion',
+  abonos: '/abonos',
 };
 
 // ─── Factories de datos de prueba ─────────────────────────────────────────────
